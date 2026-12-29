@@ -456,13 +456,17 @@ async function startServer() {
     if (!isValidCoinPurchase(coins)) {
       res.status(400).json({
         ok: false,
-        error: "الكمية يجب أن تكون بين 100 و 800 عملة بمضاعفات 25.",
+        error: "الكمية غير صالحة. العرض الخاص 50 عملة بنجمة واحدة، أو الباقات من 100 إلى 800 عملة.",
       });
       return;
     }
 
-    const stars = calculateStarsForCoins(coins);
     const verifiedUser = verifyTelegramInitData(String(req.body?.initData || ""));
+    if (!verifiedUser?.id) {
+      res.status(401).json({ ok: false, error: "تعذّر التحقق من حساب تيليجرام. افتح المتجر من داخل البوت." });
+      return;
+    }
+    const stars = calculateStarsForCoins(coins);
     const nonce = crypto.randomBytes(10).toString("hex");
     const payload = JSON.stringify({
       k: "lc",
