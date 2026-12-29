@@ -275,7 +275,7 @@ export function BuyCoinsModal({
 
           <input
             type="range"
-            min={100}
+            min={STARS_MIN_COINS}
             max={STARS_MAX_COINS}
             step={STARS_STEP_COINS}
             value={coins}
@@ -284,7 +284,7 @@ export function BuyCoinsModal({
             aria-label="تحديد كمية العملات"
           />
           <div className="mt-1 flex justify-between text-[10px] font-bold text-slate-400 dark:text-violet-300/60 tabular-nums">
-            <span>100</span>
+            <span>{STARS_MIN_COINS}</span>
             <span>{STARS_MAX_COINS}</span>
           </div>
         </div>
