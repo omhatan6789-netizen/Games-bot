@@ -83,6 +83,7 @@ export interface TelegramWebApp {
   };
   ready?: () => void;
   expand?: () => void;
+  disableVerticalSwipes?: () => void;
   isVersionAtLeast?: (version: string) => boolean;
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
