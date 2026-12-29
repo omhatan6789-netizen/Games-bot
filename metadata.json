@@ -1,0 +1,6 @@
+{
+  "name": "بوت نواف — أوامر وألعاب البوت",
+  "description": "نسخة بوت نواف الكاملة الخاصة بأوامر تيليجرام وألعاب البوت الداخلية فقط بدون الميني آب أو ألعابه.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

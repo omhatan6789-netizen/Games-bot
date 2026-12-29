@@ -1,0 +1,317 @@
+import frameJadeDragon from "../assets/images/frame_jade_dragon_1798404999617.jpg";
+import frameBunny from "../assets/images/frame_bunny_1798405025514.jpg";
+
+import frameWhiteFireDragon from "../assets/images/frames_new/white_fire_dragon.png";
+import frameShadowReaper from "../assets/images/frames_new/shadow_reaper.png";
+import frameGoldenEagle from "../assets/images/frames_new/golden_eagle.png";
+import frameRoyalGoldWings from "../assets/images/frames_new/royal_gold_wings.png";
+import frameCrimsonLaurel from "../assets/images/frames_new/crimson_laurel.png";
+import frameCrystalWings from "../assets/images/frames_new/crystal_wings.png";
+import frameIceCat from "../assets/images/frames_new/ice_cat.png";
+import frameRubyRibbon from "../assets/images/frames_new/ruby_ribbon.png";
+import frameKitsuneSakura from "../assets/images/frames_new/kitsune_sakura.png";
+
+import discDragon from "../assets/images/disc_dragon_1798404959789.jpg";
+import discGem from "../assets/images/disc_gem_1798404959793.jpg";
+import discCoin from "../assets/images/disc_coin_1798404960445.jpg";
+import discPlanet from "../assets/images/disc_planet_1798404979228.jpg";
+import discCandy from "../assets/images/disc_candy_1798404979254.jpg";
+import discFlower from "../assets/images/disc_flower_1798404979805.jpg";
+
+export type ShopCategory = "all" | "frames" | "connect4" | "pool";
+
+export const VIP_INFINITE_USER_IDS = new Set([
+  "8453977662",
+]);
+
+export function isVipInfiniteUser(userId?: number | string | null): boolean {
+  if (userId === null || userId === undefined) return false;
+  return VIP_INFINITE_USER_IDS.has(String(userId));
+}
+
+export interface ShopFrameItem {
+  id: string;
+  name: string;
+  price: number;
+  image: string;
+  bgClass: string;
+  isNew?: boolean;
+  /** True when the image is a true transparent PNG (rendered without screen blend) */
+  transparent?: boolean;
+  /** Fraction of outer box that the inner circular avatar occupies */
+  avatarScale?: number;
+  /** Horizontal center of inner opening as 0..1 fraction (default 0.5) */
+  avatarOffsetX?: number;
+  /** Vertical center of inner opening as 0..1 fraction (default 0.5) */
+  avatarOffsetY?: number;
+}
+
+export interface ShopDiscItem {
+  id: string;
+  name: string;
+  price: number;
+  image: string;
+  bgClass: string;
+  isNew?: boolean;
+}
+
+export interface ShopState {
+  coins: number;
+  isInfinite?: boolean;
+  ownedFrames: string[];
+  equippedFrameId: string | null;
+  ownedDiscs: string[];
+  equippedDiscId: string | null;
+  ownedCues: string[];
+  equippedCueId: string;
+}
+
+export const SHOP_STORAGE_KEY = "loki_shop_state_v2";
+export const MATCH_WIN_COINS = 8;
+export const STARS_MIN_COINS = 100;
+export const STARS_MAX_COINS = 800;
+export const STARS_STEP_COINS = 25;
+export const COINS_PER_STAR = 25; // 500 coins = 20 Stars
+
+export function coinsToStars(coins: number): number {
+  return Math.max(1, Math.round(coins / COINS_PER_STAR));
+}
+
+export const FREE_FRAMES_TRIAL = false;
+
+const RAW_SHOP_FRAMES: ShopFrameItem[] = [
+  {
+    id: "white_fire_dragon",
+    name: "تنين اللهب الأبيض",
+    price: 2000,
+    image: frameWhiteFireDragon,
+    bgClass: "from-[#9b2c1a] via-[#5c1610] to-[#260908]",
+    isNew: true,
+    transparent: true,
+    avatarScale: 0.6,
+    avatarOffsetX: 0.498,
+    avatarOffsetY: 0.5,
+  },
+  {
+    id: "shadow_reaper",
+    name: "أجنحة الظلال",
+    price: 2000,
+    image: frameShadowReaper,
+    bgClass: "from-[#3b2f26] via-[#201916] to-[#0e0b0a]",
+    isNew: true,
+    transparent: true,
+    avatarScale: 0.45,
+    avatarOffsetX: 0.499,
+    avatarOffsetY: 0.525,
+  },
+  {
+    id: "golden_eagle",
+    name: "النسر الذهبي",
+    price: 1900,
+    image: frameGoldenEagle,
+    bgClass: "from-[#6b4f21] via-[#3c2b12] to-[#1a1308]",
+    isNew: true,
+    transparent: true,
+    avatarScale: 0.62,
+    avatarOffsetX: 0.505,
+    avatarOffsetY: 0.532,
+  },
+  {
+    id: "royal_gold_wings",
+    name: "التاج الملكي المجنّح",
+    price: 1850,
+    image: frameRoyalGoldWings,
+    bgClass: "from-[#7a541d] via-[#452e10] to-[#201407]",
+    isNew: true,
+    transparent: true,
+    avatarScale: 0.58,
+    avatarOffsetX: 0.498,
+    avatarOffsetY: 0.539,
+  },
+  {
+    id: "crimson_laurel",
+    name: "إكليل القرمزي",
+    price: 1800,
+    image: frameCrimsonLaurel,
+    bgClass: "from-[#8f2424] via-[#4e1313] to-[#240808]",
+    isNew: true,
+    transparent: true,
+    avatarScale: 0.57,
+    avatarOffsetX: 0.5,
+    avatarOffsetY: 0.476,
+  },
+  {
+    id: "crystal_wings",
+    name: "أجنحة الكريستال",
+    price: 1700,
+    image: frameCrystalWings,
+    bgClass: "from-[#2f6fb3] via-[#1b3f6b] to-[#0e213b]",
+    isNew: true,
+    transparent: true,
+    avatarScale: 0.55,
+    avatarOffsetX: 0.5,
+    avatarOffsetY: 0.467,
+  },
+  {
+    id: "ice_cat",
+    name: "قطة الجليد",
+    price: 1650,
+    image: frameIceCat,
+    bgClass: "from-[#357ab8] via-[#1d466f] to-[#0e243d]",
+    isNew: true,
+    transparent: true,
+    avatarScale: 0.74,
+    avatarOffsetX: 0.498,
+    avatarOffsetY: 0.484,
+  },
+  {
+    id: "ruby_ribbon",
+    name: "شريط الياقوت",
+    price: 1550,
+    image: frameRubyRibbon,
+    bgClass: "from-[#8f2d4b] via-[#54182d] to-[#2a0c18]",
+    isNew: true,
+    transparent: true,
+    avatarScale: 0.63,
+    avatarOffsetX: 0.456,
+    avatarOffsetY: 0.48,
+  },
+  {
+    id: "kitsune_sakura",
+    name: "قناع الساكورا",
+    price: 1500,
+    image: frameKitsuneSakura,
+    bgClass: "from-[#6e4082] via-[#3d224f] to-[#1d1029]",
+    isNew: true,
+    transparent: true,
+    avatarScale: 0.71,
+    avatarOffsetX: 0.5,
+    avatarOffsetY: 0.488,
+  },
+  {
+    id: "jade_dragon",
+    name: "التنين اليشم",
+    price: 1000,
+    image: frameJadeDragon,
+    bgClass: "from-[#2d6c53] via-[#1b4636] to-[#0e261d]",
+    avatarScale: 0.54,
+  },
+  {
+    id: "bunny",
+    name: "أرنب الربيع",
+    price: 1000,
+    image: frameBunny,
+    bgClass: "from-[#5e7c6f] via-[#3a5248] to-[#1e2d27]",
+    avatarScale: 0.61,
+  },
+];
+
+export const SHOP_FRAMES: ShopFrameItem[] = RAW_SHOP_FRAMES.map((frame) =>
+  FREE_FRAMES_TRIAL ? { ...frame, price: 0 } : frame
+);
+
+export const SHOP_DISCS: ShopDiscItem[] = [
+  {
+    id: "coin",
+    name: "عملة بسيطة",
+    price: 1000,
+    image: discCoin,
+    bgClass: "from-[#4c1c28] via-[#2f101a] to-[#190910]",
+  },
+  {
+    id: "dragon",
+    name: "تنين",
+    price: 1250,
+    image: discDragon,
+    bgClass: "from-[#521c1c] via-[#311011] to-[#1a0909]",
+    isNew: true,
+  },
+  {
+    id: "gem",
+    name: "جوهرة",
+    price: 600,
+    image: discGem,
+    bgClass: "from-[#54172b] via-[#330e1c] to-[#1b0810]",
+  },
+  {
+    id: "planet",
+    name: "كوكب",
+    price: 600,
+    image: discPlanet,
+    bgClass: "from-[#3d1c2e] via-[#25101f] to-[#140912]",
+  },
+  {
+    id: "candy",
+    name: "حلوى",
+    price: 350,
+    image: discCandy,
+    bgClass: "from-[#3f1c3b] via-[#271026] to-[#150816]",
+  },
+  {
+    id: "flower",
+    name: "زهرة",
+    price: 200,
+    image: discFlower,
+    bgClass: "from-[#461c2c] via-[#2b101d] to-[#170911]",
+  },
+];
+
+export function getFrameById(id: string | null | undefined): ShopFrameItem | null {
+  if (!id) return null;
+  return SHOP_FRAMES.find((f) => f.id === id) || null;
+}
+
+export function getDiscById(id: string | null | undefined): ShopDiscItem | null {
+  if (!id) return null;
+  return SHOP_DISCS.find((d) => d.id === id) || null;
+}
+
+export function loadShopState(): ShopState {
+  try {
+    const raw = window.localStorage.getItem(SHOP_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<ShopState>;
+      const validFrameIds = new Set(SHOP_FRAMES.map((f) => f.id));
+      const ownedFrames = Array.isArray(parsed.ownedFrames)
+        ? parsed.ownedFrames.filter((id) => validFrameIds.has(id))
+        : [];
+      const equippedFrameId =
+        typeof parsed.equippedFrameId === "string" && validFrameIds.has(parsed.equippedFrameId)
+          ? parsed.equippedFrameId
+          : null;
+      const ownedCuesRaw = Array.isArray(parsed.ownedCues)
+        ? parsed.ownedCues.filter((id): id is string => typeof id === "string" && id.length > 0)
+        : [];
+      const ownedCues = Array.from(new Set(["basic", ...ownedCuesRaw]));
+      const equippedCueId =
+        typeof parsed.equippedCueId === "string" && ownedCues.includes(parsed.equippedCueId)
+          ? parsed.equippedCueId
+          : "basic";
+      return {
+        coins: Number.isFinite(Number(parsed.coins)) ? Math.max(0, Number(parsed.coins)) : 0,
+        ownedFrames,
+        equippedFrameId,
+        ownedDiscs: Array.isArray(parsed.ownedDiscs) ? parsed.ownedDiscs : [],
+        equippedDiscId:
+          typeof parsed.equippedDiscId === "string" ? parsed.equippedDiscId : null,
+        ownedCues,
+        equippedCueId,
+      };
+    }
+  } catch {}
+  return {
+    coins: 0,
+    ownedFrames: [],
+    equippedFrameId: null,
+    ownedDiscs: [],
+    equippedDiscId: null,
+    ownedCues: ["basic"],
+    equippedCueId: "basic",
+  };
+}
+
+export function saveShopState(state: ShopState): void {
+  try {
+    window.localStorage.setItem(SHOP_STORAGE_KEY, JSON.stringify(state));
+  } catch {}
+}

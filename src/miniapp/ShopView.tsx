@@ -1,0 +1,880 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Coins,
+  Flame,
+  Plus,
+  X,
+} from "lucide-react";
+import {
+  POOL_CUES,
+  drawCueStickCanvas,
+  type PoolCueSpec,
+} from "../games/pool/game/poolCues";
+import { POOL_CUE_SPRITE_URLS } from "../games/pool/game/poolCueSprites";
+import type { TranslationDict } from "./i18n";
+import { PlayerAvatar } from "./PlayerAvatar";
+import {
+  SHOP_DISCS,
+  SHOP_FRAMES,
+  type ShopCategory,
+  type ShopDiscItem,
+  type ShopFrameItem,
+  type ShopState,
+} from "./shopCatalog";
+import type { TelegramUserInfo } from "./types";
+
+interface ShopViewProps {
+  t: TranslationDict;
+  user: TelegramUserInfo | null;
+  shopState: ShopState;
+  onBuyFrame: (frame: ShopFrameItem) => boolean;
+  onEquipFrame: (frameId: string | null) => void;
+  onBuyDisc: (disc: ShopDiscItem) => boolean;
+  onEquipDisc: (discId: string | null) => void;
+  onBuyCue: (cue: PoolCueSpec) => boolean;
+  onEquipCue: (cueId: string) => void;
+  onOpenBuyCoins: () => void;
+  onToast: (msg: string) => void;
+}
+
+type SelectedItem =
+  | { kind: "frame"; item: ShopFrameItem }
+  | { kind: "disc"; item: ShopDiscItem }
+  | { kind: "cue"; item: PoolCueSpec }
+  | null;
+
+const SHOP_POOL_CUES: PoolCueSpec[] = POOL_CUES.filter((c) => c.id !== "basic");
+
+const CATEGORIES: Array<{ id: ShopCategory; label: string }> = [
+  { id: "all", label: "الكل" },
+  { id: "frames", label: "فريمات" },
+  { id: "connect4", label: "كونكت فور" },
+  { id: "pool", label: "بلياردو" },
+];
+
+function CueShopPreview({ cue, large = false }: { cue: PoolCueSpec; large?: boolean }) {
+  const spriteUrl = POOL_CUE_SPRITE_URLS[cue.id];
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    if (spriteUrl) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = large ? 240 : 152;
+    const h = large ? 32 : 24;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.translate(6, h / 2);
+    drawCueStickCanvas(ctx, cue, 0, w - 12);
+    ctx.restore();
+  }, [cue, spriteUrl, large]);
+
+  if (spriteUrl) {
+    return (
+      <img
+        src={spriteUrl}
+        alt={cue.nameAr}
+        draggable={false}
+        referrerPolicy="no-referrer"
+        className={`w-full select-none object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.55)] transition-transform duration-200 ${
+          large ? "h-16 max-w-[260px]" : "h-12 max-w-[152px] -rotate-12 group-hover:scale-105"
+        }`}
+      />
+    );
+  }
+
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{ width: large ? 240 : 152, height: large ? 32 : 24 }}
+      className={`block max-w-full transition-transform duration-200 ${
+        large ? "" : "-rotate-12 group-hover:scale-105"
+      }`}
+    />
+  );
+}
+
+function formatCountdown(secondsLeft: number): string {
+  const safe = Math.max(0, secondsLeft);
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
+  const s = safe % 60;
+  return [h, m, s].map((v) => String(v).padStart(2, "0")).join(":");
+}
+
+interface SmoothCarouselProps {
+  title: string;
+  count: number;
+  children: ReactNode;
+}
+
+function SmoothCarousel({ title, count, children }: SmoothCarouselProps) {
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const dragRef = useRef({
+    active: false,
+    moved: false,
+    startX: 0,
+    startScrollLeft: 0,
+    lastX: 0,
+    lastTime: 0,
+    velocity: 0,
+  });
+  const suppressClickRef = useRef(false);
+  const rafRef = useRef<number | null>(null);
+
+  const updateScrollBounds = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const max = Math.max(0, el.scrollWidth - el.clientWidth);
+    if (max <= 2) {
+      setCanScrollLeft(false);
+      setCanScrollRight(false);
+      return;
+    }
+    const isRtl = window.getComputedStyle(el).direction === "rtl";
+    if (isRtl) {
+      const distFromStart = Math.abs(el.scrollLeft);
+      setCanScrollRight(distFromStart > 4);
+      setCanScrollLeft(distFromStart < max - 4);
+    } else {
+      setCanScrollLeft(el.scrollLeft > 4);
+      setCanScrollRight(el.scrollLeft < max - 4);
+    }
+  }, []);
+
+  useEffect(() => {
+    updateScrollBounds();
+    const el = scrollerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => updateScrollBounds());
+    ro.observe(el);
+    window.addEventListener("resize", updateScrollBounds);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", updateScrollBounds);
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, [updateScrollBounds, count]);
+
+  const stopMomentum = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const handleScrollBy = (direction: "left" | "right") => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    stopMomentum();
+    const step = Math.max(240, Math.round(el.clientWidth * 0.72));
+    el.scrollBy({
+      left: direction === "left" ? -step : step,
+      behavior: "smooth",
+    });
+  };
+
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!dragRef.current.active) return;
+      const el = scrollerRef.current;
+      if (!el) return;
+      const dx = e.clientX - dragRef.current.startX;
+      if (!dragRef.current.moved && Math.abs(dx) > 5) {
+        dragRef.current.moved = true;
+        setIsDragging(true);
+      }
+      if (!dragRef.current.moved) return;
+
+      e.preventDefault();
+      el.scrollLeft = dragRef.current.startScrollLeft - dx;
+      const now = performance.now();
+      const dt = Math.max(8, now - dragRef.current.lastTime);
+      const vx = (e.clientX - dragRef.current.lastX) / dt;
+      dragRef.current.velocity = dragRef.current.velocity * 0.4 + vx * 0.6;
+      dragRef.current.lastX = e.clientX;
+      dragRef.current.lastTime = now;
+    };
+
+    const handlePointerUp = () => {
+      if (!dragRef.current.active) return;
+      const wasMoved = dragRef.current.moved;
+      const velocityPxPerMs = dragRef.current.velocity;
+      dragRef.current.active = false;
+      dragRef.current.moved = false;
+      setIsDragging(false);
+
+      if (wasMoved) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+
+        const el = scrollerRef.current;
+        if (el && Math.abs(velocityPxPerMs) > 0.08) {
+          let v = -velocityPxPerMs * 16;
+          const glide = () => {
+            if (!scrollerRef.current || Math.abs(v) < 0.35) {
+              rafRef.current = null;
+              return;
+            }
+            scrollerRef.current.scrollLeft += v;
+            v *= 0.92;
+            rafRef.current = requestAnimationFrame(glide);
+          };
+          rafRef.current = requestAnimationFrame(glide);
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", handlePointerMove, { passive: false });
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+    };
+  }, []);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Let touch devices use native 120Hz inertial scrolling without interference.
+    if (e.pointerType === "touch" || e.button !== 0) return;
+    const el = scrollerRef.current;
+    if (!el) return;
+    stopMomentum();
+    dragRef.current = {
+      active: true,
+      moved: false,
+      startX: e.clientX,
+      startScrollLeft: el.scrollLeft,
+      lastX: e.clientX,
+      lastTime: performance.now(),
+      velocity: 0,
+    };
+  };
+
+  return (
+    <section className="space-y-3 pt-1">
+      <div className="flex items-center justify-between gap-2 px-1">
+        <div className="flex items-center gap-2">
+          <h3 className="text-xl font-black text-slate-900 dark:text-white">
+            {title}
+          </h3>
+          <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-extrabold text-violet-600 tabular-nums dark:bg-[#241a4a] dark:text-violet-300">
+            {count}
+          </span>
+        </div>
+
+        {(canScrollLeft || canScrollRight) && (
+          <div dir="ltr" className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleScrollBy("left")}
+              disabled={!canScrollLeft}
+              aria-label="التمرير لليسار"
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-violet-200/80 bg-white text-slate-700 shadow-xs transition hover:bg-violet-50 active:scale-90 disabled:cursor-default disabled:opacity-35 dark:border-[#342764] dark:bg-[#191233] dark:text-violet-100 dark:hover:bg-[#241a4a]"
+            >
+              <ChevronLeft className="h-4 w-4 stroke-[2.6]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleScrollBy("right")}
+              disabled={!canScrollRight}
+              aria-label="التمرير لليمين"
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-violet-200/80 bg-white text-slate-700 shadow-xs transition hover:bg-violet-50 active:scale-90 disabled:cursor-default disabled:opacity-35 dark:border-[#342764] dark:bg-[#191233] dark:text-violet-100 dark:hover:bg-[#241a4a]"
+            >
+              <ChevronRight className="h-4 w-4 stroke-[2.6]" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="relative -mx-4">
+        {/* Subtle edge fades signaling more items */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-y-0 left-0 z-10 w-6 bg-gradient-to-r from-[#f4f1fb] to-transparent transition-opacity duration-200 dark:from-[#0d091c] ${
+            canScrollLeft ? "opacity-100" : "opacity-0"
+          }`}
+        />
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-y-0 right-0 z-10 w-6 bg-gradient-to-l from-[#f4f1fb] to-transparent transition-opacity duration-200 dark:from-[#0d091c] ${
+            canScrollRight ? "opacity-100" : "opacity-0"
+          }`}
+        />
+
+        <div
+          ref={scrollerRef}
+          onScroll={updateScrollBounds}
+          onPointerDown={handlePointerDown}
+          onClickCapture={(e) => {
+            if (suppressClickRef.current) {
+              e.preventDefault();
+              e.stopPropagation();
+              suppressClickRef.current = false;
+            }
+          }}
+          className={`no-scrollbar flex select-none gap-3 overflow-x-auto overscroll-x-contain px-4 pb-2 [-webkit-overflow-scrolling:touch] [touch-action:pan-x_pan-y] ${
+            isDragging ? "cursor-grabbing" : "cursor-grab"
+          }`}
+        >
+          {children}
+          {/* Trailing spacer prevents WebKit/Blink flex end-padding clipping */}
+          <div className="w-2 shrink-0" aria-hidden="true" />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function ShopView({
+  t,
+  user,
+  shopState,
+  onBuyFrame,
+  onEquipFrame,
+  onBuyDisc,
+  onEquipDisc,
+  onBuyCue,
+  onEquipCue,
+  onOpenBuyCoins,
+  onToast,
+}: ShopViewProps) {
+  const [category, setCategory] = useState<ShopCategory>("all");
+  const [selected, setSelected] = useState<SelectedItem>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number>(() => {
+    const now = new Date();
+    const midnight = new Date(now);
+    midnight.setHours(24, 0, 0, 0);
+    return Math.max(60, Math.floor((midnight.getTime() - now.getTime()) / 1000));
+  });
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 86400));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const displayName =
+    [user?.first_name, user?.last_name].filter(Boolean).join(" ").trim() ||
+    (user?.username ? `@${user.username}` : t.guestName);
+
+  const dailyOffer = SHOP_FRAMES[0];
+  const isDailyOwned = shopState.ownedFrames.includes(dailyOffer.id);
+  const isDailyEquipped = shopState.equippedFrameId === dailyOffer.id;
+
+  const showFrames = category === "all" || category === "frames";
+  const showDiscs = category === "all" || category === "connect4";
+  const showCues = category === "all" || category === "pool";
+  const isInfinite = Boolean(shopState.isInfinite);
+  const ownedCues = Array.isArray(shopState.ownedCues) ? shopState.ownedCues : ["basic"];
+
+  const handleConfirmPurchase = () => {
+    if (!selected) return;
+    if (selected.kind === "frame") {
+      const f = selected.item;
+      if (shopState.ownedFrames.includes(f.id)) {
+        const next = shopState.equippedFrameId === f.id ? null : f.id;
+        onEquipFrame(next);
+        onToast(next ? `تم تفعيل إطار «${f.name}»` : `تم إزالة إطار «${f.name}»`);
+        setSelected(null);
+        return;
+      }
+      if (onBuyFrame(f)) {
+        onToast(`مبروك! اشتريت وتفعّل إطار «${f.name}»`);
+        setSelected(null);
+      } else {
+        onToast("رصيدك غير كافٍ لشراء هذا الإطار");
+      }
+    } else if (selected.kind === "disc") {
+      const d = selected.item;
+      if (shopState.ownedDiscs.includes(d.id)) {
+        const next = shopState.equippedDiscId === d.id ? null : d.id;
+        onEquipDisc(next);
+        onToast(next ? `تم تفعيل قرص «${d.name}» لكونكت فور` : `تم العودة للقرص الافتراضي`);
+        setSelected(null);
+        return;
+      }
+      if (onBuyDisc(d)) {
+        onToast(`مبروك! اشتريت وتفعّل قرص «${d.name}»`);
+        setSelected(null);
+      } else {
+        onToast("رصيدك غير كافٍ لشراء هذا القرص");
+      }
+    } else {
+      const c = selected.item;
+      if (ownedCues.includes(c.id)) {
+        const next = shopState.equippedCueId === c.id ? "basic" : c.id;
+        onEquipCue(next);
+        onToast(next === "basic" ? "تم العودة للعصا الأساسية" : `تم تجهيز عصا «${c.nameAr}»`);
+        setSelected(null);
+        return;
+      }
+      if (onBuyCue(c)) {
+        onToast(`مبروك! اشتريت وتجهّزت عصا «${c.nameAr}»`);
+        setSelected(null);
+      } else {
+        onToast("رصيدك غير كافٍ لشراء هذه العصا");
+      }
+    }
+  };
+
+  return (
+    <div className="space-y-4 pb-28">
+      {/* Header matching video: title on start, coin pill with + on end */}
+      <header className="flex items-center justify-between gap-3 pt-3">
+        <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-none">
+          {t.shopTitle}
+        </h1>
+
+        <button
+          type="button"
+          onClick={onOpenBuyCoins}
+          className="inline-flex h-11 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-violet-200 bg-white px-2 ps-3.5 shadow-sm transition active:scale-95 dark:border-[#3c2d73] dark:bg-[#191233]"
+        >
+          <Coins className="h-5 w-5 text-amber-400" />
+          <span className="text-base font-extrabold text-slate-900 dark:text-white tabular-nums">
+            {isInfinite ? "♾️" : shopState.coins}
+          </span>
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-violet-500 text-white dark:bg-violet-500">
+            <Plus className="h-4 w-4 stroke-[2.8]" />
+          </span>
+        </button>
+      </header>
+
+      {/* Featured Daily Offer Banner — Fiery Orange Striped Card */}
+      <section className="loki-offer-stripes relative overflow-hidden rounded-[28px] p-5 text-white shadow-xl shadow-orange-950/35">
+        <div className="flex items-center justify-between gap-3">
+          {/* Text & CTA */}
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-black/25 px-3 py-1 text-[11px] font-extrabold tracking-wide backdrop-blur-xs">
+              <Flame className="h-3.5 w-3.5 text-amber-200" />
+              <span>عرض اليوم</span>
+            </div>
+
+            <h2 className="text-3xl font-black leading-tight drop-shadow-sm">
+              {dailyOffer.name}
+            </h2>
+
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-black/25 px-3 py-1 text-xs font-bold text-white/95 tabular-nums backdrop-blur-xs">
+              <Clock className="h-3.5 w-3.5 text-amber-200" />
+              <span>{formatCountdown(secondsLeft)}</span>
+            </div>
+
+            <div className="pt-1.5">
+              <button
+                type="button"
+                onClick={() => setSelected({ kind: "frame", item: dailyOffer })}
+                className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-2xl bg-amber-300 px-5 text-base font-black text-amber-950 shadow-lg shadow-black/20 transition hover:bg-amber-200 active:scale-95 tabular-nums"
+              >
+                {isDailyOwned ? (
+                  <>
+                    <Check className="h-4 w-4 stroke-[3]" />
+                    <span>{isDailyEquipped ? "مُفعّل" : "مملوك"}</span>
+                  </>
+                ) : dailyOffer.price === 0 ? (
+                  <span>مجاني</span>
+                ) : (
+                  <>
+                    <Coins className="h-5 w-5 text-amber-700" />
+                    <span>{dailyOffer.price}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Daily Offer Frame Preview with User Avatar inside */}
+          <button
+            type="button"
+            onClick={() => setSelected({ kind: "frame", item: dailyOffer })}
+            className="relative flex h-36 w-36 shrink-0 cursor-pointer items-center justify-center rounded-3xl bg-black/25 p-1 ring-1 ring-white/25 backdrop-blur-xs transition active:scale-95"
+            aria-label={dailyOffer.name}
+          >
+            <PlayerAvatar
+              name={displayName}
+              photoUrl={user?.photo_url}
+              frameId={dailyOffer.id}
+              size="xl"
+              className="!h-[132px] !w-[132px]"
+            />
+          </button>
+        </div>
+      </section>
+
+      {/* Horizontal Filter Chips */}
+      <div className="no-scrollbar -mx-4 flex items-center gap-2 overflow-x-auto overscroll-x-contain px-4 py-1 [-webkit-overflow-scrolling:touch] [touch-action:pan-x_pan-y]">
+        {CATEGORIES.map((cat) => {
+          const active = category === cat.id;
+          return (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setCategory(cat.id)}
+              className={`h-10 shrink-0 cursor-pointer rounded-full px-5 text-sm font-extrabold whitespace-nowrap transition active:scale-95 ${
+                active
+                  ? "bg-slate-950 text-white shadow-sm dark:bg-white dark:text-[#120d26]"
+                  : "border border-violet-200 bg-white/90 text-slate-700 hover:bg-violet-50 dark:border-[#342764] dark:bg-[#191233] dark:text-violet-100/85 dark:hover:bg-[#241a4a]"
+              }`}
+            >
+              {cat.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Frames Horizontal Carousel */}
+      {showFrames && (
+        <SmoothCarousel title="فريمات" count={SHOP_FRAMES.length}>
+          {SHOP_FRAMES.map((frame) => {
+            const owned = shopState.ownedFrames.includes(frame.id);
+            const equipped = shopState.equippedFrameId === frame.id;
+
+            return (
+              <button
+                key={frame.id}
+                type="button"
+                draggable={false}
+                onClick={() => setSelected({ kind: "frame", item: frame })}
+                className="group flex w-[164px] shrink-0 cursor-pointer select-none flex-col text-start transition active:scale-[0.97]"
+              >
+                <div
+                  className={`relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-[26px] bg-gradient-to-b ${frame.bgClass} p-1 shadow-lg ring-1 ${
+                    equipped
+                      ? "ring-2 ring-amber-300 shadow-amber-500/20"
+                      : "ring-white/15"
+                  }`}
+                >
+                  {frame.isNew && !owned && (
+                    <span className="absolute start-2.5 top-2.5 z-20 rounded-full bg-amber-300 px-2.5 py-0.5 text-[10px] font-black text-amber-950 shadow-sm">
+                      جديد
+                    </span>
+                  )}
+
+                  {owned && (
+                    <span
+                      className={`absolute end-2.5 top-2.5 z-20 flex h-6 w-6 items-center justify-center rounded-full shadow-sm ${
+                        equipped
+                          ? "bg-amber-300 text-amber-950"
+                          : "bg-emerald-400 text-emerald-950"
+                      }`}
+                    >
+                      <Check className="h-3.5 w-3.5 stroke-[3]" />
+                    </span>
+                  )}
+
+                  <PlayerAvatar
+                    name={displayName}
+                    photoUrl={user?.photo_url}
+                    frameId={frame.id}
+                    size="xl"
+                    className="!h-[148px] !w-[148px] transition-transform duration-200 group-hover:scale-105"
+                  />
+                </div>
+
+                <p className="mt-2 truncate px-1 text-sm font-extrabold text-slate-900 dark:text-white">
+                  {frame.name}
+                </p>
+
+                <div className="mt-0.5 flex items-center gap-1 px-1 text-xs font-extrabold text-amber-500 dark:text-amber-300 tabular-nums">
+                  {equipped ? (
+                    <span className="text-emerald-500 dark:text-emerald-300">مُفعّل الآن</span>
+                  ) : owned ? (
+                    <span className="text-violet-500 dark:text-violet-300">مملوك</span>
+                  ) : frame.price === 0 ? (
+                    <span className="text-emerald-500 dark:text-emerald-300">مجاني</span>
+                  ) : (
+                    <>
+                      <Coins className="h-3.5 w-3.5" />
+                      <span>{frame.price}</span>
+                    </>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </SmoothCarousel>
+      )}
+
+      {/* Connect 4 Discs Horizontal Carousel */}
+      {showDiscs && (
+        <SmoothCarousel title="كونكت فور" count={SHOP_DISCS.length}>
+          {SHOP_DISCS.map((disc) => {
+            const owned = shopState.ownedDiscs.includes(disc.id);
+            const equipped = shopState.equippedDiscId === disc.id;
+
+            return (
+              <button
+                key={disc.id}
+                type="button"
+                draggable={false}
+                onClick={() => setSelected({ kind: "disc", item: disc })}
+                className="group flex w-[142px] shrink-0 cursor-pointer select-none flex-col text-start transition active:scale-[0.97]"
+              >
+                <div
+                  className={`relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-[26px] bg-gradient-to-b ${disc.bgClass} p-3 shadow-lg ring-1 ${
+                    equipped
+                      ? "ring-2 ring-amber-300 shadow-amber-500/20"
+                      : "ring-white/15"
+                  }`}
+                >
+                  {disc.isNew && !owned && (
+                    <span className="absolute start-2.5 top-2.5 z-20 rounded-full bg-amber-300 px-2.5 py-0.5 text-[10px] font-black text-amber-950 shadow-sm">
+                      جديد
+                    </span>
+                  )}
+
+                  {owned && (
+                    <span
+                      className={`absolute end-2.5 top-2.5 z-20 flex h-6 w-6 items-center justify-center rounded-full shadow-sm ${
+                        equipped
+                          ? "bg-amber-300 text-amber-950"
+                          : "bg-emerald-400 text-emerald-950"
+                      }`}
+                    >
+                      <Check className="h-3.5 w-3.5 stroke-[3]" />
+                    </span>
+                  )}
+
+                  <img
+                    src={disc.image}
+                    alt={disc.name}
+                    draggable={false}
+                    className="h-[106px] w-[106px] select-none rounded-full object-cover shadow-xl shadow-black/40 transition-transform duration-200 group-hover:scale-105"
+                  />
+                </div>
+
+                <p className="mt-2 truncate px-1 text-sm font-extrabold text-slate-900 dark:text-white">
+                  {disc.name}
+                </p>
+
+                <div className="mt-0.5 flex items-center gap-1 px-1 text-xs font-extrabold text-amber-500 dark:text-amber-300 tabular-nums">
+                  {equipped ? (
+                    <span className="text-emerald-500 dark:text-emerald-300">مُفعّل الآن</span>
+                  ) : owned ? (
+                    <span className="text-violet-500 dark:text-violet-300">مملوك</span>
+                  ) : (
+                    <>
+                      <Coins className="h-3.5 w-3.5" />
+                      <span>{disc.price}</span>
+                    </>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </SmoothCarousel>
+      )}
+
+      {/* Pool Cues Horizontal Carousel */}
+      {showCues && (
+        <SmoothCarousel title="بلياردو" count={SHOP_POOL_CUES.length}>
+          {SHOP_POOL_CUES.map((cue) => {
+            const owned = ownedCues.includes(cue.id);
+            const equipped = shopState.equippedCueId === cue.id;
+
+            return (
+              <button
+                key={cue.id}
+                type="button"
+                draggable={false}
+                onClick={() => setSelected({ kind: "cue", item: cue })}
+                className="group flex w-[176px] shrink-0 cursor-pointer select-none flex-col text-start transition active:scale-[0.97]"
+              >
+                <div
+                  className={`relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[24px] p-3 shadow-lg ring-1 ${
+                    equipped
+                      ? "ring-2 ring-amber-300 shadow-amber-500/20"
+                      : "ring-white/15"
+                  }`}
+                  style={{
+                    background: `radial-gradient(circle at 50% 40%, ${cue.accentColor}30, ${cue.baseColor} 78%, #0b0918 100%)`,
+                  }}
+                >
+                  {owned && (
+                    <span
+                      className={`absolute end-2.5 top-2.5 z-20 flex h-6 w-6 items-center justify-center rounded-full shadow-sm ${
+                        equipped
+                          ? "bg-amber-300 text-amber-950"
+                          : "bg-emerald-400 text-emerald-950"
+                      }`}
+                    >
+                      <Check className="h-3.5 w-3.5 stroke-[3]" />
+                    </span>
+                  )}
+
+                  <CueShopPreview cue={cue} />
+                </div>
+
+                <p className="mt-2 truncate px-1 text-sm font-extrabold text-slate-900 dark:text-white">
+                  {cue.nameAr}
+                </p>
+
+                <div className="mt-0.5 flex items-center gap-1 px-1 text-xs font-extrabold text-amber-500 dark:text-amber-300 tabular-nums">
+                  {equipped ? (
+                    <span className="text-emerald-500 dark:text-emerald-300">مُفعّلة الآن</span>
+                  ) : owned ? (
+                    <span className="text-violet-500 dark:text-violet-300">مملوكة</span>
+                  ) : (
+                    <>
+                      <Coins className="h-3.5 w-3.5" />
+                      <span>{cue.price}</span>
+                    </>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </SmoothCarousel>
+      )}
+
+      {/* Purchase / Equip Modal */}
+      {selected && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => setSelected(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="w-full max-w-md rounded-t-3xl border border-violet-200 bg-white p-5 shadow-2xl dark:border-[#3a2c6f] dark:bg-[#191233] sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="rounded-full bg-violet-100 px-3 py-1 text-xs font-extrabold text-violet-700 dark:bg-[#2a1f52] dark:text-violet-200">
+                {selected.kind === "frame"
+                  ? "إطار أفاتار"
+                  : selected.kind === "disc"
+                    ? "قرص كونكت فور"
+                    : "عصا بلياردو"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelected(null)}
+                aria-label={t.close}
+                className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-violet-100 text-violet-700 hover:bg-violet-200 dark:bg-[#2a1f52] dark:text-violet-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div
+              className={`mt-4 flex flex-col items-center justify-center rounded-3xl p-5 ring-1 ring-white/15 ${
+                selected.kind === "cue" ? "" : `bg-gradient-to-b ${selected.item.bgClass}`
+              }`}
+              style={
+                selected.kind === "cue"
+                  ? {
+                      background: `radial-gradient(circle at 50% 40%, ${selected.item.accentColor}38, ${selected.item.baseColor} 78%, #0b0918 100%)`,
+                    }
+                  : undefined
+              }
+            >
+              {selected.kind === "frame" ? (
+                <PlayerAvatar
+                  name={displayName}
+                  photoUrl={user?.photo_url}
+                  frameId={selected.item.id}
+                  size="xl"
+                  targetAvatarPx={104}
+                  minFramePx={172}
+                  maxFramePx={216}
+                />
+              ) : selected.kind === "disc" ? (
+                <img
+                  src={selected.item.image}
+                  alt={selected.item.name}
+                  className="h-32 w-32 rounded-full object-cover shadow-2xl shadow-black/50"
+                />
+              ) : (
+                <div className="flex h-28 w-full items-center justify-center">
+                  <CueShopPreview cue={selected.item} large />
+                </div>
+              )}
+              <h3 className="mt-4 text-xl font-black text-white">
+                {selected.kind === "cue" ? selected.item.nameAr : selected.item.name}
+              </h3>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between rounded-2xl bg-violet-50 px-4 py-3 text-sm font-bold dark:bg-[#120d26]">
+              <span className="text-slate-600 dark:text-violet-200/75">رصيدك الحالي</span>
+              <span className="flex items-center gap-1.5 font-extrabold text-amber-500 dark:text-amber-300 tabular-nums">
+                <Coins className="h-4 w-4" />
+                {isInfinite ? "♾️" : shopState.coins}
+              </span>
+            </div>
+
+            {(() => {
+              const owned =
+                selected.kind === "frame"
+                  ? shopState.ownedFrames.includes(selected.item.id)
+                  : selected.kind === "disc"
+                    ? shopState.ownedDiscs.includes(selected.item.id)
+                    : ownedCues.includes(selected.item.id);
+              const equipped =
+                selected.kind === "frame"
+                  ? shopState.equippedFrameId === selected.item.id
+                  : selected.kind === "disc"
+                    ? shopState.equippedDiscId === selected.item.id
+                    : shopState.equippedCueId === selected.item.id;
+              const canAfford = isInfinite || shopState.coins >= selected.item.price;
+
+              return (
+                <button
+                  type="button"
+                  onClick={handleConfirmPurchase}
+                  disabled={!owned && !canAfford}
+                  className={`mt-4 flex h-13 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl text-base font-black transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
+                    equipped
+                      ? "bg-slate-200 text-slate-800 dark:bg-[#2a1f52] dark:text-violet-100"
+                      : owned
+                        ? "bg-emerald-500 text-white hover:bg-emerald-400"
+                        : "bg-gradient-to-l from-amber-300 via-amber-400 to-yellow-300 text-amber-950 hover:brightness-105"
+                  }`}
+                >
+                  {equipped ? (
+                    "إزالة التفعيل"
+                  ) : owned ? (
+                    "تفعيل الآن"
+                  ) : selected.item.price === 0 ? (
+                    "تجربة وتفعيل مجاناً"
+                  ) : (
+                    <>
+                      <Coins className="h-5 w-5" />
+                      <span className="tabular-nums">
+                        {canAfford ? `شراء بـ ${selected.item.price}` : "الرصيد غير كافٍ"}
+                      </span>
+                    </>
+                  )}
+                </button>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
