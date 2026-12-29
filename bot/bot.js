@@ -65,6 +65,30 @@ export function createBot() {
 
   const bot = new Bot(token);
 
+  // Override any stale per-chat Telegram Mini App menu button with the Render URL.
+  const menuButtonChats = new Set();
+  bot.use(async (ctx, next) => {
+    const appUrl = (process.env.APP_URL || "").trim();
+    const chatId = ctx.chat?.id;
+    if (appUrl.startsWith("https://") && chatId && ctx.chat?.type === "private" && !menuButtonChats.has(chatId)) {
+      menuButtonChats.add(chatId);
+      try {
+        await ctx.api.setChatMenuButton({
+          chat_id: chatId,
+          menu_button: {
+            type: "web_app",
+            text: "𝒍𝒐𝒌𝒊",
+            web_app: { url: appUrl },
+          },
+        });
+      } catch (error) {
+        menuButtonChats.delete(chatId);
+        console.warn("Could not update private chat menu button:", error?.description || error?.message);
+      }
+    }
+    await next();
+  });
+
   attachTelegramGamesBot(bot);
   attachStarsPaymentHandlers(bot);
   const quranGame = createQuranGame(bot);
