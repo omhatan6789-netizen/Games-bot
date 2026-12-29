@@ -1,24 +1,22 @@
 import { pool } from "./db.js";
 import { ensureWalletSchema } from "./wallet.js";
 
-const STARS_MIN_COINS = 100;
+const STARS_MIN_COINS = 50;
 const STARS_MAX_COINS = 800;
 const STARS_STEP_COINS = 25;
-const COINS_PER_STAR = 25; // 500 coins = 20 Stars
+const COINS_PER_STAR = 25; // Special offer: 50 coins for 1 Star.
 
 const paidNonces = new Map();
 const processedCharges = new Set();
 
 export function calculateStarsForCoins(coins) {
-  return Math.round(coins / COINS_PER_STAR);
+  return coins === 50 ? 1 : Math.round(coins / COINS_PER_STAR);
 }
 
 export function isValidCoinPurchase(coins) {
-  return (
-    Number.isInteger(coins) &&
-    coins >= STARS_MIN_COINS &&
-    coins <= STARS_MAX_COINS &&
-    coins % STARS_STEP_COINS === 0
+  return Number.isInteger(coins) && (
+    coins === 50 ||
+    (coins >= 100 && coins <= STARS_MAX_COINS && coins % STARS_STEP_COINS === 0)
   );
 }
 
@@ -45,9 +43,11 @@ export async function ensureStarPaymentsSchema() {
       user_id BIGINT,
       coins INTEGER NOT NULL,
       stars INTEGER NOT NULL,
+      coins_credited BOOLEAN NOT NULL DEFAULT FALSE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  await pool.query(`ALTER TABLE star_payments ADD COLUMN IF NOT EXISTS coins_credited BOOLEAN NOT NULL DEFAULT FALSE`);;
 }
 
 function parseInvoicePayload(rawPayload) {
@@ -78,6 +78,7 @@ export function attachStarsPaymentHandlers(bot) {
       const parsed = parseInvoicePayload(q?.invoice_payload);
       if (
         !parsed ||
+        (parsed.userId && String(parsed.userId) !== String(q.from?.id || "")) ||
         q.currency !== "XTR" ||
         Number(q.total_amount) !== parsed.stars
       ) {
@@ -98,66 +99,76 @@ export function attachStarsPaymentHandlers(bot) {
   });
 
   bot.on("message:successful_payment", async (ctx) => {
+    const sp = ctx.message?.successful_payment;
+    if (!sp || sp.currency !== "XTR") return;
+    const chargeId = String(sp.telegram_payment_charge_id || "");
+    if (!chargeId || processedCharges.has(chargeId)) return;
+
+    const parsed = parseInvoicePayload(sp.invoice_payload);
+    const payerId = ctx.from?.id || null;
+    if (!parsed || Number(sp.total_amount) !== parsed.stars ||
+        !payerId || (parsed.userId && String(parsed.userId) !== String(payerId))) {
+      console.error("[STARS] rejected successful payment: invalid payload, amount, or payer.");
+      return;
+    }
+    if (!pool) {
+      console.error("[STARS] payment received but DATABASE_URL is unavailable; wallet was not credited.");
+      return;
+    }
+
+    const client = await pool.connect();
+    let credited = false;
     try {
-      const sp = ctx.message?.successful_payment;
-      if (!sp || sp.currency !== "XTR") return;
-      const chargeId = String(sp.telegram_payment_charge_id || "");
-      if (!chargeId || processedCharges.has(chargeId)) return;
-
-      const parsed = parseInvoicePayload(sp.invoice_payload);
-      if (!parsed || Number(sp.total_amount) !== parsed.stars) return;
-
+      await ensureStarPaymentsSchema();
+      await ensureWalletSchema();
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO star_payments (charge_id, nonce, user_id, coins, stars, coins_credited)
+         VALUES ($1, $2, $3, $4, $5, FALSE)
+         ON CONFLICT (charge_id) DO NOTHING`,
+        [chargeId, parsed.nonce || null, payerId, parsed.coins, parsed.stars]
+      );
+      const payment = await client.query(
+        `SELECT user_id, coins, stars, coins_credited
+         FROM star_payments WHERE charge_id = $1 FOR UPDATE`,
+        [chargeId]
+      );
+      const row = payment.rows[0];
+      if (!row || String(row.user_id) !== String(payerId) ||
+          Number(row.coins) !== parsed.coins || Number(row.stars) !== parsed.stars) {
+        throw new Error("Stored payment does not match payer or invoice.");
+      }
+      if (!row.coins_credited) {
+        await client.query(
+          `INSERT INTO miniapp_wallets (user_id, coins, updated_at)
+           VALUES ($1, $2, NOW())
+           ON CONFLICT (user_id) DO UPDATE
+           SET coins = miniapp_wallets.coins + EXCLUDED.coins,
+               updated_at = NOW()`,
+          [String(payerId), parsed.coins]
+        );
+        await client.query(
+          `UPDATE star_payments SET coins_credited = TRUE WHERE charge_id = $1`,
+          [chargeId]
+        );
+        credited = true;
+      }
+      await client.query("COMMIT");
       processedCharges.add(chargeId);
-      const payerId = ctx.from?.id || parsed.userId || null;
-
       if (parsed.nonce) {
         paidNonces.set(parsed.nonce, {
-          chargeId,
-          coins: parsed.coins,
-          stars: parsed.stars,
-          userId: payerId,
-          paidAt: Date.now(),
+          chargeId, coins: parsed.coins, stars: parsed.stars,
+          userId: payerId, paidAt: Date.now(),
         });
       }
-
-      if (pool) {
-        try {
-          await Promise.all([ensureStarPaymentsSchema(), ensureWalletSchema()]);
-        } catch {}
-        const client = await pool.connect();
-        try {
-          await client.query("BEGIN");
-          const inserted = await client.query(
-            `INSERT INTO star_payments (charge_id, nonce, user_id, coins, stars)
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (charge_id) DO NOTHING
-             RETURNING charge_id`,
-            [chargeId, parsed.nonce || null, payerId, parsed.coins, parsed.stars]
-          );
-          if (inserted.rows.length > 0 && payerId) {
-            await client.query(
-              `INSERT INTO miniapp_wallets (user_id, coins, updated_at)
-               VALUES ($1, $2, NOW())
-               ON CONFLICT (user_id) DO UPDATE
-               SET coins = miniapp_wallets.coins + EXCLUDED.coins,
-                   updated_at = NOW()`,
-              [String(payerId), parsed.coins]
-            );
-          }
-          await client.query("COMMIT");
-        } catch (dbErr) {
-          await client.query("ROLLBACK").catch(() => {});
-          console.error("[STARS] saving payment failed:", dbErr?.message || dbErr);
-        } finally {
-          client.release();
-        }
-      }
-
       await ctx.reply(
-        `✅ تم استلام ${parsed.stars} نجمة بنجاح وإضافة ${parsed.coins} عملة إلى رصيدك في 𝒍𝒐𝒌𝒊.`
+        `✅ تم استلام ${parsed.stars} نجمة بنجاح و${credited ? `إضافة ${parsed.coins} عملة` : "تم تأكيد رصيد العملات"} إلى رصيدك في 𝒍𝒐𝒌𝒊.`
       );
-    } catch (err) {
-      console.error("[STARS] successful_payment failed:", err?.message || err);
+    } catch (dbErr) {
+      await client.query("ROLLBACK").catch(() => {});
+      console.error("[STARS] saving payment failed:", dbErr?.message || dbErr);
+    } finally {
+      client.release();
     }
   });
 }
