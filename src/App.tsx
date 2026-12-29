@@ -266,6 +266,10 @@ export default function App() {
     const tg = window.Telegram?.WebApp;
     tg?.ready?.();
     tg?.expand?.();
+    // Keep Telegram swipe-down gestures from dismissing the Mini App.
+    if (tg?.isVersionAtLeast?.("7.7")) {
+      tg.disableVerticalSwipes?.();
+    }
     const user = tg?.initDataUnsafe?.user;
     if (user) {
       setTgUser(user);
