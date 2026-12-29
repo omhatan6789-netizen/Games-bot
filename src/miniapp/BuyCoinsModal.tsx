@@ -9,7 +9,7 @@ import {
 
 import type { WalletState } from "./types";
 
-const PRESET_AMOUNTS = [100, 200, 300, 400, 500, 600, 700, 800];
+const PRESET_AMOUNTS = [50, 100, 200, 300, 400, 500, 600, 700, 800];
 
 interface BuyCoinsModalProps {
   open: boolean;
@@ -93,7 +93,7 @@ export function BuyCoinsModal({
           if (status === "paid") {
             let confirmedCoins = 0;
             let updatedWallet: WalletState | null = null;
-            for (let attempt = 0; attempt < 5; attempt++) {
+            for (let attempt = 0; attempt < 15; attempt++) {
               try {
                 if (data.nonce) {
                   const vRes = await fetch("/api/stars/verify-payment", {
@@ -117,7 +117,7 @@ export function BuyCoinsModal({
                   }
                 }
               } catch {}
-              await new Promise((r) => window.setTimeout(r, 550));
+              await new Promise((r) => window.setTimeout(r, 800));
             }
             setLoading(false);
             if (confirmedCoins > 0) {
@@ -181,7 +181,7 @@ export function BuyCoinsModal({
                 شراء العملات بالنجوم
               </h2>
               <p className="text-xs text-slate-500 dark:text-violet-200/65">
-                500 عملة = 20 نجمة تيليجرام
+                العرض الخاص: 50 عملة بنجمة واحدة
               </p>
             </div>
           </div>
@@ -221,9 +221,9 @@ export function BuyCoinsModal({
                     : "border-violet-200/80 bg-violet-50/50 hover:border-violet-300 dark:border-[#30245c] dark:bg-[#120d26]"
                 }`}
               >
-                {amt === 500 && (
+                {amt === 50 && (
                   <span className="absolute -top-2 rounded-full bg-violet-500 px-1.5 py-0.5 text-[9px] font-black text-white">
-                    الأفضل
+                    عرض خاص
                   </span>
                 )}
                 <span className="text-sm font-black text-slate-900 dark:text-white tabular-nums">
@@ -275,7 +275,7 @@ export function BuyCoinsModal({
 
           <input
             type="range"
-            min={STARS_MIN_COINS}
+            min={100}
             max={STARS_MAX_COINS}
             step={STARS_STEP_COINS}
             value={coins}
@@ -284,14 +284,14 @@ export function BuyCoinsModal({
             aria-label="تحديد كمية العملات"
           />
           <div className="mt-1 flex justify-between text-[10px] font-bold text-slate-400 dark:text-violet-300/60 tabular-nums">
-            <span>{STARS_MIN_COINS}</span>
+            <span>100</span>
             <span>{STARS_MAX_COINS}</span>
           </div>
         </div>
 
         {botUsername && (
           <p className="mt-3 text-center text-[11px] font-medium text-slate-500 dark:text-violet-200/65">
-            تصل النجوم مباشرة إلى رصيد البوت @{botUsername}
+            تُضاف العملات لرصيدك بعد تأكيد الدفع، والنجوم تصل إلى البوت @{botUsername}
           </p>
         )}
 
