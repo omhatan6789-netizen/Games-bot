@@ -68,13 +68,13 @@ export interface ShopState {
 
 export const SHOP_STORAGE_KEY = "loki_shop_state_v2";
 export const MATCH_WIN_COINS = 8;
-export const STARS_MIN_COINS = 100;
+export const STARS_MIN_COINS = 50;
 export const STARS_MAX_COINS = 800;
 export const STARS_STEP_COINS = 25;
 export const COINS_PER_STAR = 25; // 500 coins = 20 Stars
 
 export function coinsToStars(coins: number): number {
-  return Math.max(1, Math.round(coins / COINS_PER_STAR));
+  return coins === 50 ? 1 : Math.max(1, Math.round(coins / COINS_PER_STAR));
 }
 
 export const FREE_FRAMES_TRIAL = false;
