@@ -41,6 +41,7 @@ import {
   equipWalletItem,
   getOrCreateWallet,
   purchaseWalletItem,
+  unlockMedia,
 } from "./bot/wallet.js";
 import {
   ensureWinPointsSchema,
@@ -53,7 +54,23 @@ import {
   updateProfilePreferences,
   upsertMiniAppProfile,
 } from "./bot/profiles.js";
-import { ensureInlineMatchesSchema, getMatchRoom } from "./bot/inline-games.js";
+import {
+  ensureGiftsSchema,
+  getUserGifts,
+  resolveGiftRecipient,
+  sendGift,
+} from "./bot/gifts.js";
+import {
+  claimTaskReward,
+  ensureTasksSchema,
+  incrementGameTaskProgress,
+  listActiveTasksForUser,
+} from "./bot/tasks.js";
+import {
+  ensureInlineMatchesSchema,
+  getMatchRoom,
+  startInlineMatchExpiryWatcher,
+} from "./bot/inline-games.js";
 import { isValidGameCoverId, renderGameCoverPng } from "./bot/game-covers.js";
 import { attachRealtimeServer, getRealtimeStats } from "./bot/realtime-server.js";
 
@@ -132,6 +149,8 @@ async function initSchemas() {
     ["miniapp_wallets", ensureWalletSchema],
     ["miniapp_game_wins", ensureWinPointsSchema],
     ["miniapp_profiles", ensureProfilesSchema],
+    ["miniapp_gifts", ensureGiftsSchema],
+    ["miniapp_tasks", ensureTasksSchema],
     ["miniapp_matches", ensureInlineMatchesSchema],
   ] as const;
 
@@ -152,7 +171,7 @@ async function initSchemas() {
 async function startServer() {
   const app = express();
   app.use(helmet({ contentSecurityPolicy: false }));
-  app.use(express.json({ limit: "1mb" }));
+  app.use(express.json({ limit: "4mb" }));
 
   // Health & status API routes (NO Mini App routes)
   app.get("/health", (_req, res) => {
@@ -375,6 +394,87 @@ async function startServer() {
     res.status(result.ok ? 200 : result.status || 400).json(result);
   });
 
+  app.post("/api/miniapp/media-unlock", async (req, res) => {
+    const verifiedUser = verifyTelegramInitData(String(req.body?.initData || ""));
+    if (!verifiedUser?.id) {
+      res.status(401).json({ ok: false, error: "يرجى فتح التطبيق من داخل تيليجرام." });
+      return;
+    }
+    const result = await unlockMedia(verifiedUser.id);
+    res.status(result.ok ? 200 : result.status || 400).json(result);
+  });
+
+  app.post("/api/miniapp/gift/lookup", async (req, res) => {
+    const verifiedUser = verifyTelegramInitData(String(req.body?.initData || ""));
+    if (!verifiedUser?.id) {
+      res.status(401).json({ ok: false, error: "يرجى فتح التطبيق من داخل تيليجرام." });
+      return;
+    }
+    const query = String(req.body?.query || "").trim();
+    if (!query) {
+      res.status(400).json({ ok: false, error: "اكتب آيدي الحساب أو اليوزر." });
+      return;
+    }
+    const recipient = await resolveGiftRecipient(query, process.env.BOT_TOKEN);
+    if (!recipient) {
+      res.status(404).json({ ok: false, error: "لم يتم العثور على الحساب." });
+      return;
+    }
+    res.json({ ok: true, recipient });
+  });
+
+  app.post("/api/miniapp/gift/send", async (req, res) => {
+    const verifiedUser = verifyTelegramInitData(String(req.body?.initData || ""));
+    if (!verifiedUser?.id) {
+      res.status(401).json({ ok: false, error: "يرجى فتح التطبيق من داخل تيليجرام." });
+      return;
+    }
+    const result = await sendGift({
+      sender: verifiedUser,
+      recipientQuery: String(req.body?.recipientQuery || ""),
+      kind: String(req.body?.kind || ""),
+      itemId: String(req.body?.itemId || ""),
+      itemName: String(req.body?.itemName || ""),
+      previewDataUrl: typeof req.body?.previewDataUrl === "string" ? req.body.previewDataUrl : null,
+      botToken: process.env.BOT_TOKEN,
+    });
+    res.status(result.ok ? 200 : result.status || 400).json(result);
+  });
+
+  app.post("/api/miniapp/gifts", async (req, res) => {
+    const verifiedUser = verifyTelegramInitData(String(req.body?.initData || ""));
+    if (!verifiedUser?.id) {
+      res.json({ ok: true, gifts: [] });
+      return;
+    }
+    try {
+      const gifts = await getUserGifts(verifiedUser.id);
+      res.json({ ok: true, gifts });
+    } catch {
+      res.json({ ok: true, gifts: [] });
+    }
+  });
+
+  app.post("/api/miniapp/tasks", async (req, res) => {
+    const verifiedUser = verifyTelegramInitData(String(req.body?.initData || ""));
+    try {
+      const tasks = await listActiveTasksForUser(verifiedUser?.id || null);
+      res.json({ ok: true, tasks });
+    } catch {
+      res.json({ ok: true, tasks: [] });
+    }
+  });
+
+  app.post("/api/miniapp/tasks/claim", async (req, res) => {
+    const verifiedUser = verifyTelegramInitData(String(req.body?.initData || ""));
+    if (!verifiedUser?.id) {
+      res.status(401).json({ ok: false, error: "يرجى فتح التطبيق من داخل تيليجرام." });
+      return;
+    }
+    const result = await claimTaskReward(verifiedUser.id, req.body?.taskId, process.env.BOT_TOKEN);
+    res.status(result.ok ? 200 : result.status || 400).json(result);
+  });
+
   app.post("/api/miniapp/match-reward", async (req, res) => {
     const verifiedUser = verifyTelegramInitData(String(req.body?.initData || ""));
     if (!verifiedUser?.id) {
@@ -398,6 +498,7 @@ async function startServer() {
           ? recordGameWin(verifiedUser, gameId).catch(() => ({ recorded: false, wins: 0 }))
           : Promise.resolve({ recorded: false, wins: 0 }),
         recordMatchStats(verifiedUser, outcome, surrenderStage).catch(() => null),
+        gameId ? incrementGameTaskProgress(verifiedUser.id, gameId, outcome).catch(() => {}) : Promise.resolve(),
       ]);
       res.json({
         ok: true,
@@ -666,6 +767,7 @@ async function startServer() {
               botUserId = botInfo.id || null;
               botError = null;
               console.log(`Telegram polling started as @${botInfo.username}.`);
+              startInlineMatchExpiryWatcher(bot);
               const appUrl = (process.env.APP_URL || "").trim();
               if (appUrl.startsWith("https://")) {
                 bot.api

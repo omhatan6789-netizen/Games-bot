@@ -52,6 +52,7 @@ import { createQuranGame } from "./games/quran-game.js";
 import { createZallahGame } from "./games/zallah-game.js";
 import { handlePenaltyMessage, handlePenaltyCallback } from "./telegram-bot/bot.ts";
 import { attachStarsPaymentHandlers } from "./stars-payments.js";
+import { handleTasksBotCallback, handleTasksBotMessage } from "./tasks.js";
 import { pool } from "./db.js";
 
 const aliasExecutionKeys = new Set();
@@ -156,6 +157,7 @@ export function createBot() {
 
   bot.callbackQuery(/^uno_/, handleUnoCallback);
   bot.callbackQuery(/^mg:/, handleMiniAppMatchCallback);
+  bot.callbackQuery(/^tk:/, handleTasksBotCallback);
   bot.callbackQuery(/^nodots:solved$/, async (ctx) => { await ctx.answerCallbackQuery(); });
   bot.callbackQuery(/^tgames:noop$/, async (ctx) => { await ctx.answerCallbackQuery(); });
 
@@ -225,6 +227,7 @@ export function createBot() {
   bot.on("message", async (ctx) => {
     try {
       clearStartEditorSessionForCommand(ctx);
+      if (await handleTasksBotMessage(ctx)) return;
       if (await handleUnoMessage(ctx)) return;
 
 

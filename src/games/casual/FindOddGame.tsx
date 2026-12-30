@@ -138,29 +138,55 @@ export function FindOddGame({
   const scheduleNextRoundRef = useRef(scheduleNextRound);
   scheduleNextRoundRef.current = scheduleNextRound;
 
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
+
+  // Keep seed synced once online seed arrives from server.
+  useEffect(() => {
+    if (!isOnline || !online.seed) return;
+    if (online.seed !== seedBase && scores.player === 0 && scores.bot === 0 && roundNum === 1) {
+      setSeedBase(online.seed);
+      setRoundData(generateRound(symbolCount, online.seed + 1));
+    }
+  }, [isOnline, online.seed, seedBase, scores.player, scores.bot, roundNum, symbolCount]);
+
   useEffect(() => {
     if (!isOnline) return;
-    return online.subscribe((pkt) => {
+    return onlineRef.current.subscribe((pkt) => {
       if (pkt.type === "rematch_start") {
         reset(pkt.seed);
         return;
       }
       if (pkt.type === "event" && pkt.event.kind === "round_claim") {
-        const d = pkt.event.payload as { roundNum?: number; correct?: boolean } | null;
+        if (!pkt.isReplay && pkt.event.fromSlot === onlineRef.current.mySlot) return;
+        const d = pkt.event.payload as {
+          roundNum?: number;
+          correct?: boolean;
+          scorerSlot?: number;
+        } | null;
         if (!d || d.roundNum !== roundNumRef.current || roundLockedRef.current) return;
         setRoundLocked(true);
-        if (d.correct) {
-          setScores((prev) => ({ ...prev, bot: prev.bot + 1 }));
-          setFeedback({ text: `${oppName} أسرع! +1 له`, ok: false });
-          scheduleNextRoundRef.current(1100);
-        } else {
+        const mySlot = onlineRef.current.mySlot;
+        const resolvedScorerSlot =
+          typeof d.scorerSlot === "number"
+            ? d.scorerSlot
+            : d.correct
+              ? pkt.event.fromSlot
+              : pkt.event.fromSlot === 0
+                ? 1
+                : 0;
+        const iScored = resolvedScorerSlot === mySlot;
+        if (iScored) {
           setScores((prev) => ({ ...prev, player: prev.player + 1 }));
           setFeedback({ text: `أخطأ ${oppName}! +1 لك`, ok: true });
-          scheduleNextRoundRef.current(1100);
+        } else {
+          setScores((prev) => ({ ...prev, bot: prev.bot + 1 }));
+          setFeedback({ text: `${oppName} أسرع! +1 له`, ok: false });
         }
+        scheduleNextRoundRef.current(1100);
       }
     });
-  }, [isOnline, online, oppName, reset]);
+  }, [isOnline, oppName, reset]);
 
   useEffect(() => {
     if (!isOnline || online.status !== "finished" || winner) return;
@@ -185,16 +211,29 @@ export function FindOddGame({
 
   // Single-attempt rule: right = +1 player, wrong = reveal correct match + +1 opponent
   const handlePick = (sym: string, circleIdx: number) => {
-    if (winner || roundLocked) return;
+    if (winner || roundLocked || online.isSpectator) return;
     setRoundLocked(true);
+    const otherSlot: 0 | 1 = online.mySlot === 0 ? 1 : 0;
 
     if (sym === roundData.target) {
-      if (isOnline) online.sendMove("round_claim", { roundNum, correct: true });
+      if (isOnline) {
+        online.sendMove("round_claim", {
+          roundNum,
+          correct: true,
+          scorerSlot: online.mySlot,
+        });
+      }
       setScores((prev) => ({ ...prev, player: prev.player + 1 }));
       setFeedback({ text: "صح! نقطة لك", ok: true });
       scheduleNextRound(1100);
     } else {
-      if (isOnline) online.sendMove("round_claim", { roundNum, correct: false });
+      if (isOnline) {
+        online.sendMove("round_claim", {
+          roundNum,
+          correct: false,
+          scorerSlot: otherSlot,
+        });
+      }
       setWrongPick({ circleIdx, sym });
       setScores((prev) => ({ ...prev, bot: prev.bot + 1 }));
       setFeedback({ text: `خطأ! نقطة لـ ${oppName}`, ok: false });

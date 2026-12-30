@@ -12,7 +12,10 @@ import {
   Clock,
   Coins,
   Flame,
+  Gift,
+  Loader2,
   Plus,
+  Search,
   X,
 } from "lucide-react";
 import {
@@ -21,6 +24,7 @@ import {
   type PoolCueSpec,
 } from "../games/pool/game/poolCues";
 import { POOL_CUE_SPRITE_URLS } from "../games/pool/game/poolCueSprites";
+import { CuePreview } from "./CuePreview";
 import type { TranslationDict } from "./i18n";
 import { PlayerAvatar } from "./PlayerAvatar";
 import {
@@ -31,7 +35,7 @@ import {
   type ShopFrameItem,
   type ShopState,
 } from "./shopCatalog";
-import type { TelegramUserInfo } from "./types";
+import type { TelegramUserInfo, WalletState } from "./types";
 
 interface ShopViewProps {
   t: TranslationDict;
@@ -44,6 +48,7 @@ interface ShopViewProps {
   onBuyCue: (cue: PoolCueSpec) => boolean;
   onEquipCue: (cueId: string) => void;
   onOpenBuyCoins: () => void;
+  onWalletUpdated?: (wallet: WalletState) => void;
   onToast: (msg: string) => void;
 }
 
@@ -62,52 +67,87 @@ const CATEGORIES: Array<{ id: ShopCategory; label: string }> = [
   { id: "pool", label: "بلياردو" },
 ];
 
-function CueShopPreview({ cue, large = false }: { cue: PoolCueSpec; large?: boolean }) {
-  const spriteUrl = POOL_CUE_SPRITE_URLS[cue.id];
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+async function buildGiftPreviewDataUrl(selected: SelectedItem): Promise<string | null> {
+  if (!selected) return null;
+  try {
+    if (selected.kind === "cue") {
+      const spriteUrl = POOL_CUE_SPRITE_URLS[selected.item.id];
+      if (!spriteUrl) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 480;
+        canvas.height = 180;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return null;
+        const grad = ctx.createRadialGradient(240, 90, 10, 240, 90, 260);
+        grad.addColorStop(0, `${selected.item.accentColor}66`);
+        grad.addColorStop(1, "#0e0a1f");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 480, 180);
+        ctx.save();
+        ctx.translate(30, 90);
+        drawCueStickCanvas(ctx, selected.item, 0, 420);
+        ctx.restore();
+        return canvas.toDataURL("image/png");
+      }
+      const res = await fetch(spriteUrl);
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      try {
+        const img = new Image();
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error("img"));
+          img.src = url;
+        });
+        const canvas = document.createElement("canvas");
+        canvas.width = 480;
+        canvas.height = 200;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return null;
+        ctx.fillStyle = "#120d26";
+        ctx.fillRect(0, 0, 480, 200);
+        const scale = Math.min(440 / img.width, 160 / img.height);
+        const w = img.width * scale;
+        const h = img.height * scale;
+        ctx.drawImage(img, (480 - w) / 2, (200 - h) / 2, w, h);
+        return canvas.toDataURL("image/jpeg", 0.86);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
 
-  useEffect(() => {
-    if (spriteUrl) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = large ? 240 : 152;
-    const h = large ? 32 : 24;
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    ctx.save();
-    ctx.translate(6, h / 2);
-    drawCueStickCanvas(ctx, cue, 0, w - 12);
-    ctx.restore();
-  }, [cue, spriteUrl, large]);
-
-  if (spriteUrl) {
-    return (
-      <img
-        src={spriteUrl}
-        alt={cue.nameAr}
-        draggable={false}
-        referrerPolicy="no-referrer"
-        className={`w-full select-none object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.55)] transition-transform duration-200 ${
-          large ? "h-16 max-w-[260px]" : "h-12 max-w-[152px] -rotate-12 group-hover:scale-105"
-        }`}
-      />
-    );
+    const src = selected.item.image;
+    const res = await fetch(src);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = new Image();
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error("img"));
+        img.src = url;
+      });
+      const size = 320;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.fillStyle = "#120d26";
+      ctx.fillRect(0, 0, size, size);
+      const scale = Math.min(size / img.width, size / img.height);
+      const w = img.width * scale;
+      const h = img.height * scale;
+      ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+      return canvas.toDataURL("image/jpeg", 0.85);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  } catch {
+    return null;
   }
-
-  return (
-    <canvas
-      ref={canvasRef}
-      style={{ width: large ? 240 : 152, height: large ? 32 : 24 }}
-      className={`block max-w-full transition-transform duration-200 ${
-        large ? "" : "-rotate-12 group-hover:scale-105"
-      }`}
-    />
-  );
 }
 
 function formatCountdown(secondsLeft: number): string {
@@ -360,10 +400,22 @@ export function ShopView({
   onBuyCue,
   onEquipCue,
   onOpenBuyCoins,
+  onWalletUpdated,
   onToast,
 }: ShopViewProps) {
   const [category, setCategory] = useState<ShopCategory>("all");
   const [selected, setSelected] = useState<SelectedItem>(null);
+  const [giftMode, setGiftMode] = useState(false);
+  const [giftQuery, setGiftQuery] = useState("");
+  const [giftLookingUp, setGiftLookingUp] = useState(false);
+  const [giftSending, setGiftSending] = useState(false);
+  const [giftError, setGiftError] = useState<string | null>(null);
+  const [giftRecipient, setGiftRecipient] = useState<{
+    userId: string;
+    name: string;
+    username: string | null;
+    photoUrl: string | null;
+  } | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(() => {
     const now = new Date();
     const midnight = new Date(now);
@@ -392,6 +444,100 @@ export function ShopView({
   const isInfinite = Boolean(shopState.isInfinite);
   const ownedCues = Array.isArray(shopState.ownedCues) ? shopState.ownedCues : ["basic"];
 
+  const closeModal = () => {
+    setSelected(null);
+    setGiftMode(false);
+    setGiftQuery("");
+    setGiftRecipient(null);
+    setGiftError(null);
+    setGiftLookingUp(false);
+    setGiftSending(false);
+  };
+
+  const handleGiftLookup = async () => {
+    const q = giftQuery.trim();
+    if (!q) {
+      setGiftError("اكتب آيدي الحساب أو اليوزر (@username)");
+      return;
+    }
+    const initData = window.Telegram?.WebApp?.initData || "";
+    if (!initData) {
+      setGiftError("يرجى فتح المتجر من داخل تيليجرام لإرسال الهدايا.");
+      return;
+    }
+    setGiftError(null);
+    setGiftRecipient(null);
+    setGiftLookingUp(true);
+    try {
+      const res = await fetch("/api/miniapp/gift/lookup", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ initData, query: q }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        recipient?: { userId: string; name: string; username: string | null; photoUrl: string | null };
+      } | null;
+      if (!res.ok || !data?.ok || !data.recipient) {
+        setGiftError(data?.error || "تعذّر العثور على الحساب، تحقق من الآيدي أو اليوزر.");
+        return;
+      }
+      if (user?.id && String(data.recipient.userId) === String(user.id)) {
+        setGiftError("لا يمكنك إهداء نفسك، استخدم زر الشراء.");
+        return;
+      }
+      setGiftRecipient(data.recipient);
+    } catch {
+      setGiftError("تعذّر الاتصال بالسيرفر حالياً.");
+    } finally {
+      setGiftLookingUp(false);
+    }
+  };
+
+  const handleConfirmGift = async () => {
+    if (!selected || !giftRecipient || giftSending) return;
+    const initData = window.Telegram?.WebApp?.initData || "";
+    if (!initData) {
+      setGiftError("يرجى فتح المتجر من داخل تيليجرام.");
+      return;
+    }
+    setGiftError(null);
+    setGiftSending(true);
+    try {
+      const previewDataUrl = await buildGiftPreviewDataUrl(selected);
+      const itemName = selected.kind === "cue" ? selected.item.nameAr : selected.item.name;
+      const res = await fetch("/api/miniapp/gift/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          initData,
+          recipientQuery: giftRecipient.userId,
+          kind: selected.kind,
+          itemId: selected.item.id,
+          itemName,
+          previewDataUrl,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        wallet?: WalletState;
+      } | null;
+      if (!res.ok || !data?.ok) {
+        setGiftError(data?.error || "تعذّر إرسال الهدية.");
+        return;
+      }
+      if (data.wallet && onWalletUpdated) onWalletUpdated(data.wallet);
+      onToast(`تم إهداء «${itemName}» إلى ${giftRecipient.name} بنجاح!`);
+      closeModal();
+    } catch {
+      setGiftError("تعذّر إرسال الهدية حالياً.");
+    } finally {
+      setGiftSending(false);
+    }
+  };
+
   const handleConfirmPurchase = () => {
     if (!selected) return;
     if (selected.kind === "frame") {
@@ -400,12 +546,12 @@ export function ShopView({
         const next = shopState.equippedFrameId === f.id ? null : f.id;
         onEquipFrame(next);
         onToast(next ? `تم تفعيل إطار «${f.name}»` : `تم إزالة إطار «${f.name}»`);
-        setSelected(null);
+        closeModal();
         return;
       }
       if (onBuyFrame(f)) {
         onToast(`مبروك! اشتريت وتفعّل إطار «${f.name}»`);
-        setSelected(null);
+        closeModal();
       } else {
         onToast("رصيدك غير كافٍ لشراء هذا الإطار");
       }
@@ -415,12 +561,12 @@ export function ShopView({
         const next = shopState.equippedDiscId === d.id ? null : d.id;
         onEquipDisc(next);
         onToast(next ? `تم تفعيل قرص «${d.name}» لكونكت فور` : `تم العودة للقرص الافتراضي`);
-        setSelected(null);
+        closeModal();
         return;
       }
       if (onBuyDisc(d)) {
         onToast(`مبروك! اشتريت وتفعّل قرص «${d.name}»`);
-        setSelected(null);
+        closeModal();
       } else {
         onToast("رصيدك غير كافٍ لشراء هذا القرص");
       }
@@ -430,12 +576,12 @@ export function ShopView({
         const next = shopState.equippedCueId === c.id ? "basic" : c.id;
         onEquipCue(next);
         onToast(next === "basic" ? "تم العودة للعصا الأساسية" : `تم تجهيز عصا «${c.nameAr}»`);
-        setSelected(null);
+        closeModal();
         return;
       }
       if (onBuyCue(c)) {
         onToast(`مبروك! اشتريت وتجهّزت عصا «${c.nameAr}»`);
-        setSelected(null);
+        closeModal();
       } else {
         onToast("رصيدك غير كافٍ لشراء هذه العصا");
       }
@@ -726,7 +872,7 @@ export function ShopView({
                     </span>
                   )}
 
-                  <CueShopPreview cue={cue} />
+                  <CuePreview cue={cue} size="md" />
                 </div>
 
                 <p className="mt-2 truncate px-1 text-sm font-extrabold text-slate-900 dark:text-white">
@@ -755,7 +901,7 @@ export function ShopView({
       {selected && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-xs sm:items-center sm:p-4"
-          onClick={() => setSelected(null)}
+          onClick={closeModal}
           role="dialog"
           aria-modal="true"
         >
@@ -765,15 +911,17 @@ export function ShopView({
           >
             <div className="flex items-center justify-between">
               <span className="rounded-full bg-violet-100 px-3 py-1 text-xs font-extrabold text-violet-700 dark:bg-[#2a1f52] dark:text-violet-200">
-                {selected.kind === "frame"
-                  ? "إطار أفاتار"
-                  : selected.kind === "disc"
-                    ? "قرص كونكت فور"
-                    : "عصا بلياردو"}
+                {giftMode
+                  ? "إهداء صديق"
+                  : selected.kind === "frame"
+                    ? "إطار أفاتار"
+                    : selected.kind === "disc"
+                      ? "قرص كونكت فور"
+                      : "عصا بلياردو"}
               </span>
               <button
                 type="button"
-                onClick={() => setSelected(null)}
+                onClick={closeModal}
                 aria-label={t.close}
                 className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-violet-100 text-violet-700 hover:bg-violet-200 dark:bg-[#2a1f52] dark:text-violet-200"
               >
@@ -811,7 +959,7 @@ export function ShopView({
                 />
               ) : (
                 <div className="flex h-28 w-full items-center justify-center">
-                  <CueShopPreview cue={selected.item} large />
+                  <CuePreview cue={selected.item} size="lg" />
                 </div>
               )}
               <h3 className="mt-4 text-xl font-black text-white">
@@ -842,34 +990,144 @@ export function ShopView({
                     : shopState.equippedCueId === selected.item.id;
               const canAfford = isInfinite || shopState.coins >= selected.item.price;
 
+              if (giftMode) {
+                return (
+                  <div className="mt-4 space-y-3">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={giftQuery}
+                        onChange={(e) => {
+                          setGiftQuery(e.target.value);
+                          setGiftRecipient(null);
+                          setGiftError(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void handleGiftLookup();
+                        }}
+                        placeholder="آيدي الحساب أو @username"
+                        className="h-11 flex-1 rounded-2xl border border-violet-200 bg-violet-50 px-3.5 text-sm font-bold text-slate-900 outline-none focus:border-violet-500 dark:border-[#3c2d73] dark:bg-[#120d26] dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleGiftLookup()}
+                        disabled={giftLookingUp}
+                        className="inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-2xl bg-violet-600 px-4 text-sm font-extrabold text-white transition hover:bg-violet-500 active:scale-95 disabled:opacity-50"
+                      >
+                        {giftLookingUp ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Search className="h-4 w-4" />
+                        )}
+                        <span>بحث</span>
+                      </button>
+                    </div>
+
+                    {giftError && (
+                      <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs font-bold text-rose-600 dark:text-rose-300">
+                        {giftError}
+                      </p>
+                    )}
+
+                    {giftRecipient && (
+                      <div className="flex items-center gap-3 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 p-3">
+                        <PlayerAvatar
+                          name={giftRecipient.name}
+                          photoUrl={giftRecipient.photoUrl}
+                          size="sm"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-black text-slate-900 dark:text-white">
+                            {giftRecipient.name}
+                          </p>
+                          <p className="truncate text-xs font-bold text-emerald-700 dark:text-emerald-300" dir="ltr">
+                            {giftRecipient.username ? `@${giftRecipient.username} · ` : ""}ID: {giftRecipient.userId}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGiftMode(false);
+                          setGiftError(null);
+                        }}
+                        className="flex h-12 cursor-pointer items-center justify-center rounded-2xl border border-violet-200 bg-violet-50 px-4 text-sm font-extrabold text-slate-700 transition hover:bg-violet-100 dark:border-[#3c2d73] dark:bg-[#231947] dark:text-violet-100"
+                      >
+                        رجوع
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleConfirmGift()}
+                        disabled={!giftRecipient || !canAfford || giftSending}
+                        className="flex h-12 flex-1 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-fuchsia-500 to-violet-600 text-sm font-black text-white shadow-md transition hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {giftSending ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Gift className="h-4 w-4" />
+                        )}
+                        <span>
+                          {!canAfford
+                            ? "الرصيد غير كافٍ"
+                            : isInfinite
+                              ? "تأكيد الإهداء"
+                              : `تأكيد الإهداء (${selected.item.price})`}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
               return (
-                <button
-                  type="button"
-                  onClick={handleConfirmPurchase}
-                  disabled={!owned && !canAfford}
-                  className={`mt-4 flex h-13 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl text-base font-black transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
-                    equipped
-                      ? "bg-slate-200 text-slate-800 dark:bg-[#2a1f52] dark:text-violet-100"
-                      : owned
-                        ? "bg-emerald-500 text-white hover:bg-emerald-400"
-                        : "bg-gradient-to-l from-amber-300 via-amber-400 to-yellow-300 text-amber-950 hover:brightness-105"
-                  }`}
-                >
-                  {equipped ? (
-                    "إزالة التفعيل"
-                  ) : owned ? (
-                    "تفعيل الآن"
-                  ) : selected.item.price === 0 ? (
-                    "تجربة وتفعيل مجاناً"
-                  ) : (
-                    <>
-                      <Coins className="h-5 w-5" />
-                      <span className="tabular-nums">
-                        {canAfford ? `شراء بـ ${selected.item.price}` : "الرصيد غير كافٍ"}
-                      </span>
-                    </>
+                <div className="mt-4 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleConfirmPurchase}
+                    disabled={!owned && !canAfford}
+                    className={`flex h-13 flex-1 cursor-pointer items-center justify-center gap-2 rounded-2xl text-base font-black transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
+                      equipped
+                        ? "bg-slate-200 text-slate-800 dark:bg-[#2a1f52] dark:text-violet-100"
+                        : owned
+                          ? "bg-emerald-500 text-white hover:bg-emerald-400"
+                          : "bg-gradient-to-l from-amber-300 via-amber-400 to-yellow-300 text-amber-950 hover:brightness-105"
+                    }`}
+                  >
+                    {equipped ? (
+                      "إزالة التفعيل"
+                    ) : owned ? (
+                      "تفعيل الآن"
+                    ) : selected.item.price === 0 ? (
+                      "تجربة وتفعيل مجاناً"
+                    ) : (
+                      <>
+                        <Coins className="h-5 w-5" />
+                        <span className="tabular-nums">
+                          {canAfford ? `شراء بـ ${selected.item.price}` : "الرصيد غير كافٍ"}
+                        </span>
+                      </>
+                    )}
+                  </button>
+
+                  {selected.item.price > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGiftMode(true);
+                        setGiftError(null);
+                        setGiftRecipient(null);
+                      }}
+                      disabled={!canAfford}
+                      className="flex h-13 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-l from-fuchsia-500 to-violet-600 px-4 text-sm font-black text-white shadow-md transition hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Gift className="h-4.5 w-4.5" />
+                      <span>إهداء</span>
+                    </button>
                   )}
-                </button>
+                </div>
               );
             })()}
           </div>

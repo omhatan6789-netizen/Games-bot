@@ -5,6 +5,7 @@ import { ActionSheet } from "./miniapp/ActionSheet";
 import { BottomNav } from "./miniapp/BottomNav";
 import { BuyCoinsModal } from "./miniapp/BuyCoinsModal";
 import { GameFlow } from "./miniapp/GameFlow";
+import { GiftsModal } from "./miniapp/GiftsModal";
 import type { SurrenderStage } from "./miniapp/GameRewardContext";
 import { MINI_GAMES, type MiniGameId } from "./miniapp/gamesRegistry";
 import { HomeView } from "./miniapp/HomeView";
@@ -106,10 +107,10 @@ function readInitialLang(): LangCode {
 
 function readInitialPrivacy(): ChatPrivacy {
   try {
-    const saved = window.localStorage.getItem("loki_chat_privacy") as ChatPrivacy | null;
-    if (saved === "friends" || saved === "everyone" || saved === "none") return saved;
+    const saved = window.localStorage.getItem("loki_chat_privacy");
+    if (saved === "none") return "none";
   } catch {}
-  return "friends";
+  return "everyone";
 }
 
 function readStoredString(key: string): string | null {
@@ -193,6 +194,7 @@ export default function App() {
     setShopState({
       coins: wallet.coins,
       isInfinite: Boolean(wallet.isInfinite),
+      mediaUnlocked: Boolean(wallet.mediaUnlocked || wallet.isInfinite),
       ownedFrames: wallet.ownedFrames || [],
       equippedFrameId: wallet.equippedFrameId ?? null,
       ownedDiscs: wallet.ownedDiscs || [],
@@ -211,12 +213,10 @@ export default function App() {
     if (!hydratePrefs) return;
     if (profile.lang && profile.lang in TRANSLATIONS) setLang(profile.lang);
     if (profile.theme === "dark" || profile.theme === "light") setIsDark(profile.theme === "dark");
-    if (
-      profile.chatPrivacy === "friends" ||
-      profile.chatPrivacy === "everyone" ||
-      profile.chatPrivacy === "none"
-    ) {
+    if (profile.chatPrivacy === "everyone" || profile.chatPrivacy === "none") {
       setChatPrivacy(profile.chatPrivacy);
+    } else {
+      setChatPrivacy("everyone");
     }
     if (profile.customAvatar) setCustomAvatar(profile.customAvatar);
     if (profile.customBanner) setCustomBanner(profile.customBanner);
@@ -501,17 +501,43 @@ export default function App() {
   };
 
   const handleCyclePrivacy = () => {
-    const next: ChatPrivacy =
-      chatPrivacy === "friends"
-        ? "everyone"
-        : chatPrivacy === "everyone"
-          ? "none"
-          : "friends";
+    const next: ChatPrivacy = chatPrivacy === "everyone" ? "none" : "everyone";
     setChatPrivacy(next);
     try {
       window.localStorage.setItem("loki_chat_privacy", next);
     } catch {}
     void syncProfileServer({ chatPrivacy: next });
+    showToast(next === "none" ? "تم إغلاق الدردشة في الألعاب" : "تم تفعيل الدردشة للجميع");
+  };
+
+  const handleUnlockMedia = async (): Promise<boolean> => {
+    const initData = window.Telegram?.WebApp?.initData || "";
+    if (!initData) {
+      showToast("يرجى فتح التطبيق من داخل تيليجرام لتفعيل الميزة.");
+      return false;
+    }
+    try {
+      const res = await fetch("/api/miniapp/media-unlock", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ initData }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        wallet?: WalletState;
+      } | null;
+      if (!res.ok || !data?.ok) {
+        showToast(data?.error || "تعذّر تفعيل ميزة الفيديو والصور المتحركة.");
+        return false;
+      }
+      if (data.wallet) applyServerWallet(data.wallet);
+      showToast("تم تفعيل الصور المتحركة والفيديو لحسابك!");
+      return true;
+    } catch {
+      showToast("تعذّر الاتصال بالسيرفر حالياً.");
+      return false;
+    }
   };
 
   const handleAddBotToGroup = () => {
@@ -756,6 +782,7 @@ export default function App() {
             equippedFrameId={effectiveShopState.equippedFrameId}
             equippedDiscId={effectiveShopState.equippedDiscId}
             customBanner={customBanner}
+            chatPrivacy={chatPrivacy}
             poolProfile={poolProfile}
             ownedCueIds={effectiveOwnedCues}
             onEquipPoolItems={handleEquipPoolItems}
@@ -829,6 +856,10 @@ export default function App() {
                 ownedItemsCount={ownedItemsCount}
                 hasCustomAvatar={Boolean(customAvatar)}
                 customBanner={customBanner}
+                mediaUnlocked={Boolean(effectiveShopState.mediaUnlocked || isInfinite)}
+                isInfinite={isInfinite}
+                coins={effectiveShopState.coins}
+                onUnlockMedia={handleUnlockMedia}
                 onChangeCustomAvatar={handleChangeCustomAvatar}
                 onChangeCustomBanner={handleChangeCustomBanner}
                 onToast={showToast}
@@ -836,15 +867,18 @@ export default function App() {
                   matches: serverProfile?.matches ?? localTotalWins,
                   winRate: serverProfile?.winRate ?? (localTotalWins > 0 ? 100 : 0),
                   rank: myRank,
-                  friends: 0,
-                  groups: 0,
-                  invites: 0,
                 }}
                 onOpenSheet={setSheet}
               />
             )}
 
-            {activeTab === "tasks" && <TasksView t={t} />}
+            {activeTab === "tasks" && (
+              <TasksView
+                t={t}
+                onWalletUpdated={applyServerWallet}
+                onToast={showToast}
+              />
+            )}
 
             {activeTab === "shop" && (
               <ShopView
@@ -858,6 +892,7 @@ export default function App() {
                 onBuyCue={handleBuyCue}
                 onEquipCue={handleEquipCue}
                 onOpenBuyCoins={() => setBuyCoinsOpen(true)}
+                onWalletUpdated={applyServerWallet}
                 onToast={showToast}
               />
             )}
@@ -869,7 +904,17 @@ export default function App() {
         <BottomNav t={t} activeTab={activeTab} onSelectTab={handleSelectTab} />
       )}
 
-      <ActionSheet sheet={sheet === "frames" ? null : sheet} t={t} onClose={() => setSheet(null)} />
+      <ActionSheet
+        sheet={sheet === "frames" || sheet === "gifts" ? null : sheet}
+        t={t}
+        onClose={() => setSheet(null)}
+      />
+
+      <GiftsModal
+        open={sheet === "gifts"}
+        user={effectiveUser}
+        onClose={() => setSheet(null)}
+      />
 
       <MyItemsModal
         open={sheet === "frames"}

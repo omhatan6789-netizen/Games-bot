@@ -1,0 +1,681 @@
+import { InlineKeyboard } from "grammy";
+import { pool } from "./db.js";
+import { isValidMiniGameId } from "./miniapp-catalog.js";
+import { creditWalletCoins } from "./wallet.js";
+
+export const TASKS_OWNER_ID = "8453977662";
+
+const GAME_NAMES_AR = {
+  pool: "بلياردو",
+  chess: "شطرنج",
+  darts: "سهام",
+  chips: "الفيش",
+  snowball: "كرة الثلج",
+  gravity: "تسلق الجاذبية",
+  connect4: "أربعة على التوالي",
+  dots: "نقاط ومربعات",
+  wordguess: "خمن الكلمة",
+  numbersort: "ترتيب الأرقام",
+  memory: "تطابق البطاقات",
+  find: "المتشابه",
+  numberguess: "تخمين الرقم",
+};
+
+const GAME_NAME_TO_ID = Object.fromEntries(
+  Object.entries(GAME_NAMES_AR).flatMap(([id, label]) => [
+    [id.toLowerCase(), id],
+    [label.toLowerCase(), id],
+  ])
+);
+
+let schemaReadyPromise = null;
+// In-memory pending prompt state per authorized admin user ID (private chat only)
+const pendingAdminPrompts = new Map(); // userId -> { action: "add_admin" | "remove_admin" | "add_game" | "add_channel", at: number }
+
+export async function ensureTasksSchema() {
+  if (!pool) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS miniapp_tasks (
+      id BIGSERIAL PRIMARY KEY,
+      kind TEXT NOT NULL DEFAULT 'channel',
+      title TEXT NOT NULL,
+      target TEXT NOT NULL,
+      reward_coins INTEGER NOT NULL DEFAULT 10,
+      goal_count INTEGER NOT NULL DEFAULT 1,
+      created_by BIGINT NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS miniapp_task_claims (
+      task_id BIGINT NOT NULL REFERENCES miniapp_tasks(id) ON DELETE CASCADE,
+      user_id BIGINT NOT NULL,
+      claimed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (task_id, user_id)
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS miniapp_task_admins (
+      user_id BIGINT PRIMARY KEY,
+      added_by BIGINT NOT NULL,
+      added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS miniapp_task_progress (
+      task_id BIGINT NOT NULL REFERENCES miniapp_tasks(id) ON DELETE CASCADE,
+      user_id BIGINT NOT NULL,
+      progress INTEGER NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (task_id, user_id)
+    )
+  `);
+}
+
+async function ensureReady() {
+  if (!pool) return false;
+  if (!schemaReadyPromise) {
+    schemaReadyPromise = ensureTasksSchema().catch((err) => {
+      schemaReadyPromise = null;
+      throw err;
+    });
+  }
+  await schemaReadyPromise;
+  return true;
+}
+
+export function isTasksOwner(userId) {
+  return String(userId || "") === TASKS_OWNER_ID;
+}
+
+export async function isTasksAdmin(userId) {
+  const uid = String(userId || "");
+  if (!uid) return false;
+  if (uid === TASKS_OWNER_ID) return true;
+  if (!(await ensureReady())) return false;
+  const res = await pool.query(
+    `SELECT 1 FROM miniapp_task_admins WHERE user_id = $1 LIMIT 1`,
+    [uid]
+  );
+  return res.rowCount > 0;
+}
+
+/**
+ * Parses Arabic or Latin duration tokens:
+ * ث / s (seconds), د / m (minutes), س / h (hours), ي / d (days)
+ */
+export function parseDurationMs(input) {
+  if (typeof input !== "string") return null;
+  const normalized = input
+    .trim()
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .replace(/\s+/g, "");
+  const m = normalized.match(/^(\d+)(ث|د|س|ي|ثانية|ثانيه|ثواني|دقيقة|دقيقه|دقائق|ساعة|ساعه|ساعات|يوم|أيام|ايام|s|m|h|d)$/i);
+  if (!m) return null;
+  const value = Number(m[1]);
+  const unit = m[2].toLowerCase();
+  if (!Number.isFinite(value) || value <= 0) return null;
+  if (/^(ث|ثانية|ثانيه|ثواني|s)$/.test(unit)) return value * 1000;
+  if (/^(د|دقيقة|دقيقه|دقائق|m)$/.test(unit)) return value * 60 * 1000;
+  if (/^(س|ساعة|ساعه|ساعات|h)$/.test(unit)) return value * 60 * 60 * 1000;
+  if (/^(ي|يوم|أيام|ايام|d)$/.test(unit)) return value * 24 * 60 * 60 * 1000;
+  return null;
+}
+
+function parseCoinsAmount(input) {
+  if (typeof input !== "string") return null;
+  const normalized = input
+    .trim()
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+  const m = normalized.match(/(\d+)/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0 || n > 100000) return null;
+  return Math.floor(n);
+}
+
+function formatRemainingAr(expiresAt) {
+  const diffMs = Math.max(0, new Date(expiresAt).getTime() - Date.now());
+  const sec = Math.ceil(diffMs / 1000);
+  if (sec < 60) return `${sec}ث`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}د`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}س`;
+  const days = Math.floor(hr / 24);
+  return `${days}ي`;
+}
+
+function buildTargetUrl(kind, target) {
+  if (kind !== "channel") return null;
+  const t = String(target || "").trim();
+  if (/^@[A-Za-z0-9_]{4,}$/.test(t)) return `https://t.me/${t.slice(1)}`;
+  if (/^https?:\/\/t\.me\//i.test(t)) return t;
+  return null;
+}
+
+function buildMenuKeyboard(owner) {
+  const kb = new InlineKeyboard()
+    .text("📋 المهام النشطة", "tk:list")
+    .row()
+    .text("➕ مهمة قناة / قروب", "tk:help_ch")
+    .text("🎮 مهمة لعبة", "tk:help_gm")
+    .row()
+    .text("🗑 حذف مهمة", "tk:del_menu");
+  if (owner) {
+    kb.row()
+      .text("👤 إضافة مسؤول", "tk:add_admin")
+      .text("🚫 إزالة مسؤول", "tk:rem_admin");
+  }
+  return kb;
+}
+
+function getChannelHelpText() {
+  return [
+    "➕ *طريقة إضافة مهمة قناة أو قروب*",
+    "",
+    "أرسل في خاص البوت بهذا الشكل:",
+    "`.مهمة @اسم_القناة`",
+    "`30د`",
+    "`50 عملة`",
+    "",
+    "• المدد المتاحة:",
+    "  `60ث` = 60 ثانية",
+    "  `30د` = 30 دقيقة",
+    "  `2س` = ساعتين",
+    "  `3ي` = 3 أيام",
+    "",
+    "⚠️ تأكد أن البوت مشرف (أدمن) في القناة أو القروب حتى يتحقق من انضمام اللاعبين.",
+  ].join("\n");
+}
+
+function getGameHelpText() {
+  return [
+    "🎮 *طريقة إضافة مهمة لعب*",
+    "",
+    "أرسل في خاص البوت بهذا الشكل:",
+    "`.مهمة لعب بلياردو 3`",
+    "`2س`",
+    "`40 عملة`",
+    "",
+    "• يمكنك استخدام اسم اللعبة أو معرفها:",
+    "`بلياردو` / `شطرنج` / `سهام` / `الفيش` / `كرة الثلج` / `تسلق الجاذبية` / `أربعة على التوالي` / `نقاط ومربعات` / `خمن الكلمة` / `ترتيب الأرقام` / `تطابق البطاقات` / `المتشابه` / `تخمين الرقم`",
+    "",
+    "أو اكتب `فوز` قبل اسم اللعبة ليُحتسب الفوز فقط:",
+    "`.مهمة فوز شطرنج 2`",
+    "`1ي`",
+    "`60 عملة`",
+  ].join("\n");
+}
+
+export async function createTask({ kind, title, target, rewardCoins, goalCount = 1, durationMs, createdBy }) {
+  if (!(await ensureReady())) {
+    return { ok: false, error: "قاعدة البيانات غير متصلة حالياً." };
+  }
+  const expiresAt = new Date(Date.now() + durationMs);
+  const res = await pool.query(
+    `INSERT INTO miniapp_tasks (kind, title, target, reward_coins, goal_count, created_by, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     RETURNING *`,
+    [kind, title, target, rewardCoins, goalCount, String(createdBy), expiresAt]
+  );
+  return { ok: true, task: res.rows[0] };
+}
+
+async function parseAndCreateTaskFromText(text, authorId) {
+  const lines = String(text || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 3) return null;
+
+  const first = lines[0];
+  const durationMs = parseDurationMs(lines[1]);
+  const rewardCoins = parseCoinsAmount(lines[2]);
+  if (!durationMs || !rewardCoins) {
+    return {
+      ok: false,
+      error: "تأكد من كتابة المدة (مثل 30د أو 2س أو 60ث أو 3ي) والجائزة (مثل 50 عملة) كل واحدة في سطر.",
+    };
+  }
+
+  // Case 1: Game task ".مهمة لعب بلياردو 3" or ".مهمة فوز شطرنج 2"
+  const gameMatch = first.match(/^\.مهمة\s+(لعب|فوز)\s+(.+?)\s+(\d+)$/);
+  if (gameMatch) {
+    const modeWord = gameMatch[1]; // لعب | فوز
+    const rawGame = gameMatch[2].trim().toLowerCase();
+    const goalCount = Math.max(1, Math.min(100, Number(gameMatch[3])));
+    const gameId = GAME_NAME_TO_ID[rawGame] || (isValidMiniGameId(rawGame) ? rawGame : null);
+    if (!gameId) {
+      return { ok: false, error: `اسم اللعبة غير معروف: ${gameMatch[2]}` };
+    }
+    const modeTag = modeWord === "فوز" ? "win" : "play";
+    const gameLabel = GAME_NAMES_AR[gameId] || gameId;
+    const title = modeWord === "فوز"
+      ? `فُز في ${gameLabel} (${goalCount} مرات)`
+      : `العب ${gameLabel} (${goalCount} مرات)`;
+    return createTask({
+      kind: "game",
+      title,
+      target: `${gameId}:${modeTag}`,
+      rewardCoins,
+      goalCount,
+      durationMs,
+      createdBy: authorId,
+    });
+  }
+
+  // Case 2: Channel/group task ".مهمة @group" or ".مهمة https://t.me/group"
+  const chMatch = first.match(/^\.مهمة\s+(@[A-Za-z0-9_]{4,}|https?:\/\/t\.me\/[A-Za-z0-9_+]+)$/i);
+  if (chMatch) {
+    let target = chMatch[1].trim();
+    if (/^https?:\/\/t\.me\//i.test(target)) {
+      const slug = target.replace(/^https?:\/\/t\.me\//i, "").split("?")[0];
+      if (!slug.startsWith("+")) target = `@${slug}`;
+    }
+    return createTask({
+      kind: "channel",
+      title: `اشترك في ${target}`,
+      target,
+      rewardCoins,
+      goalCount: 1,
+      durationMs,
+      createdBy: authorId,
+    });
+  }
+
+  return null;
+}
+
+export async function listActiveTasksAdmin() {
+  if (!(await ensureReady())) return [];
+  const res = await pool.query(
+    `SELECT * FROM miniapp_tasks
+     WHERE expires_at > NOW()
+     ORDER BY created_at DESC
+     LIMIT 30`
+  );
+  return res.rows;
+}
+
+export async function handleTasksBotMessage(ctx) {
+  if (ctx.chat?.type !== "private") return false;
+  const text = typeof ctx.message?.text === "string" ? ctx.message.text.trim() : "";
+  const uid = ctx.from?.id ? String(ctx.from.id) : "";
+  if (!text || !uid) return false;
+
+  const isTaskCmd =
+    text === ".المهام" ||
+    text === ".مهام" ||
+    text.startsWith(".مهمة ") ||
+    text.startsWith(".مهمة\n") ||
+    text === ".مهمة";
+  const pending = pendingAdminPrompts.get(uid);
+
+  if (!isTaskCmd && !pending) return false;
+
+  // Strictly silent ignore for unauthorized users
+  const authorized = await isTasksAdmin(uid);
+  if (!authorized) {
+    pendingAdminPrompts.delete(uid);
+    return false;
+  }
+
+  const owner = isTasksOwner(uid);
+
+  // Handle pending interactive prompt input
+  if (pending && !isTaskCmd) {
+    pendingAdminPrompts.delete(uid);
+    if (pending.action === "add_admin" || pending.action === "remove_admin") {
+      if (!owner) return true; // silent ignore for non-owner
+      const targetId = text.replace(/\D+/g, "");
+      if (!/^\d{5,15}$/.test(targetId)) {
+        await ctx.reply("❌ أرسل آيدي رقمي صحيح للحساب.");
+        return true;
+      }
+      if (targetId === TASKS_OWNER_ID) {
+        await ctx.reply("ℹ️ هذا هو حساب المالك الأساسي بالفعل.");
+        return true;
+      }
+      await ensureReady();
+      if (pending.action === "add_admin") {
+        await pool.query(
+          `INSERT INTO miniapp_task_admins (user_id, added_by) VALUES ($1, $2) ON CONFLICT (user_id) DO NOTHING`,
+          [targetId, uid]
+        );
+        await ctx.reply(`✅ تمت إضافة المسؤول \`${targetId}\` بنجاح. يمكنه الآن استخدام .المهام و .مهمة.`, {
+          parse_mode: "Markdown",
+        });
+      } else {
+        await pool.query(`DELETE FROM miniapp_task_admins WHERE user_id = $1`, [targetId]);
+        await ctx.reply(`✅ تمت إزالة المسؤول \`${targetId}\`.`, { parse_mode: "Markdown" });
+      }
+      return true;
+    }
+  }
+
+  if (text === ".المهام" || text === ".مهام") {
+    const tasks = await listActiveTasksAdmin();
+    const lines = [
+      "📌 *لوحة إدارة المهام*",
+      "",
+      tasks.length
+        ? `المهام النشطة حالياً: *${tasks.length}*`
+        : "لا توجد مهام نشطة حالياً.",
+      "",
+      "اختر إجراء من الأزرار بالأسفل:",
+    ];
+    await ctx.reply(lines.join("\n"), {
+      parse_mode: "Markdown",
+      reply_markup: buildMenuKeyboard(owner),
+    });
+    return true;
+  }
+
+  if (text === ".مهمة") {
+    await ctx.reply(getChannelHelpText() + "\n\n" + getGameHelpText(), { parse_mode: "Markdown" });
+    return true;
+  }
+
+  const created = await parseAndCreateTaskFromText(text, uid);
+  if (!created) {
+    await ctx.reply(
+      "⚠️ صيغة غير صحيحة.\n\n" + getChannelHelpText(),
+      { parse_mode: "Markdown" }
+    );
+    return true;
+  }
+  if (!created.ok) {
+    await ctx.reply(`❌ ${created.error}`);
+    return true;
+  }
+  const t = created.task;
+  await ctx.reply(
+    [
+      "✅ *تمت إضافة المهمة بنجاح!*",
+      `• العنوان: ${t.title}`,
+      `• الجائزة: ${t.reward_coins} عملة`,
+      `• المدة المتبقية: ${formatRemainingAr(t.expires_at)}`,
+      "",
+      "ستختفي تلقائياً من قائمة المهام فور انتهاء المدة.",
+    ].join("\n"),
+    { parse_mode: "Markdown" }
+  );
+  return true;
+}
+
+export async function handleTasksBotCallback(ctx) {
+  const data = ctx.callbackQuery?.data || "";
+  if (!data.startsWith("tk:")) return false;
+  const uid = ctx.from?.id ? String(ctx.from.id) : "";
+  if (!uid || !(await isTasksAdmin(uid))) {
+    try { await ctx.answerCallbackQuery(); } catch {}
+    return true; // silent ignore
+  }
+  const owner = isTasksOwner(uid);
+
+  try {
+    if (data === "tk:list") {
+      const tasks = await listActiveTasksAdmin();
+      if (!tasks.length) {
+        await ctx.answerCallbackQuery();
+        await ctx.reply("📭 لا توجد مهام نشطة حالياً.", {
+          reply_markup: buildMenuKeyboard(owner),
+        });
+        return true;
+      }
+      const lines = ["📋 *المهام النشطة حالياً:*", ""];
+      for (const t of tasks) {
+        lines.push(`#${t.id} — *${t.title}* | ${t.reward_coins} عملة | متبقي ${formatRemainingAr(t.expires_at)}`);
+      }
+      await ctx.answerCallbackQuery();
+      await ctx.reply(lines.join("\n"), {
+        parse_mode: "Markdown",
+        reply_markup: buildMenuKeyboard(owner),
+      });
+      return true;
+    }
+
+    if (data === "tk:help_ch") {
+      await ctx.answerCallbackQuery();
+      await ctx.reply(getChannelHelpText(), { parse_mode: "Markdown" });
+      return true;
+    }
+
+    if (data === "tk:help_gm") {
+      await ctx.answerCallbackQuery();
+      await ctx.reply(getGameHelpText(), { parse_mode: "Markdown" });
+      return true;
+    }
+
+    if (data === "tk:del_menu") {
+      const tasks = await listActiveTasksAdmin();
+      await ctx.answerCallbackQuery();
+      if (!tasks.length) {
+        await ctx.reply("📭 لا توجد مهام لحذفها.");
+        return true;
+      }
+      const kb = new InlineKeyboard();
+      for (const t of tasks.slice(0, 15)) {
+        kb.text(`🗑 #${t.id} ${t.title.slice(0, 26)}`, `tk:del:${t.id}`).row();
+      }
+      await ctx.reply("اختر المهمة التي تريد حذفها:", { reply_markup: kb });
+      return true;
+    }
+
+    if (data.startsWith("tk:del:")) {
+      const taskId = Number(data.slice("tk:del:".length));
+      if (Number.isInteger(taskId) && taskId > 0) {
+        await ensureReady();
+        await pool.query(`DELETE FROM miniapp_tasks WHERE id = $1`, [taskId]);
+      }
+      await ctx.answerCallbackQuery({ text: "تم حذف المهمة ✅" });
+      await ctx.reply(`🗑 تم حذف المهمة #${taskId}.`, {
+        reply_markup: buildMenuKeyboard(owner),
+      });
+      return true;
+    }
+
+    if (data === "tk:add_admin" || data === "tk:rem_admin") {
+      // Strictly owner-only!
+      if (!owner) {
+        await ctx.answerCallbackQuery();
+        return true;
+      }
+      pendingAdminPrompts.set(uid, {
+        action: data === "tk:add_admin" ? "add_admin" : "remove_admin",
+        at: Date.now(),
+      });
+      await ctx.answerCallbackQuery();
+      await ctx.reply(
+        data === "tk:add_admin"
+          ? "👤 أرسل الآن *الآيدي الرقمي* للحساب الذي تريد إضافته كمسؤول مهام:"
+          : "🚫 أرسل الآن *الآيدي الرقمي* للحساب الذي تريد إزالته من مسؤولي المهام:",
+        { parse_mode: "Markdown" }
+      );
+      return true;
+    }
+
+    await ctx.answerCallbackQuery();
+  } catch (err) {
+    console.error("[TASKS] callback error:", err?.message || err);
+    try { await ctx.answerCallbackQuery(); } catch {}
+  }
+  return true;
+}
+
+/**
+ * Lists currently active (non-expired) tasks with viewer's claim status and progress.
+ */
+export async function listActiveTasksForUser(userId) {
+  if (!(await ensureReady())) return [];
+  const uid = userId ? String(userId) : null;
+  const res = uid
+    ? await pool.query(
+        `SELECT t.*,
+                (c.user_id IS NOT NULL) AS claimed,
+                COALESCE(p.progress, 0) AS progress
+         FROM miniapp_tasks t
+         LEFT JOIN miniapp_task_claims c ON c.task_id = t.id AND c.user_id = $1
+         LEFT JOIN miniapp_task_progress p ON p.task_id = t.id AND p.user_id = $1
+         WHERE t.expires_at > NOW()
+         ORDER BY (c.user_id IS NOT NULL) ASC, t.expires_at ASC
+         LIMIT 40`,
+        [uid]
+      )
+    : await pool.query(
+        `SELECT t.*, FALSE AS claimed, 0 AS progress
+         FROM miniapp_tasks t
+         WHERE t.expires_at > NOW()
+         ORDER BY t.expires_at ASC
+         LIMIT 40`
+      );
+
+  return res.rows.map((r) => ({
+    id: String(r.id),
+    kind: r.kind,
+    title: r.title,
+    target: r.target,
+    targetUrl: buildTargetUrl(r.kind, r.target),
+    rewardCoins: Number(r.reward_coins || 0),
+    goalCount: Number(r.goal_count || 1),
+    progress: Number(r.progress || 0),
+    claimed: Boolean(r.claimed),
+    expiresAt: r.expires_at instanceof Date ? r.expires_at.toISOString() : String(r.expires_at),
+  }));
+}
+
+/**
+ * Increments progress on active game tasks matching the completed game.
+ */
+export async function incrementGameTaskProgress(userId, gameId, outcome) {
+  if (!userId || !gameId || !(await ensureReady())) return;
+  const uid = String(userId);
+  const won = outcome === "win";
+  const targets = won ? [`${gameId}:play`, `${gameId}:win`] : [`${gameId}:play`];
+
+  try {
+    const res = await pool.query(
+      `SELECT id FROM miniapp_tasks
+       WHERE kind = 'game'
+         AND target = ANY($1::text[])
+         AND expires_at > NOW()`,
+      [targets]
+    );
+    for (const row of res.rows) {
+      await pool.query(
+        `INSERT INTO miniapp_task_progress (task_id, user_id, progress, updated_at)
+         VALUES ($1, $2, 1, NOW())
+         ON CONFLICT (task_id, user_id) DO UPDATE
+         SET progress = miniapp_task_progress.progress + 1,
+             updated_at = NOW()`,
+        [row.id, uid]
+      );
+    }
+  } catch (err) {
+    console.warn("[TASKS] incrementGameTaskProgress failed:", err?.message || err);
+  }
+}
+
+async function verifyTelegramMembership(chatTarget, userId, botToken) {
+  if (!botToken || !chatTarget || !userId) return false;
+  try {
+    const url = `https://api.telegram.org/bot${botToken}/getChatMember?chat_id=${encodeURIComponent(
+      chatTarget
+    )}&user_id=${encodeURIComponent(String(userId))}`;
+    const res = await fetch(url);
+    const json = await res.json();
+    if (!json?.ok) return false;
+    const status = json.result?.status;
+    return ["creator", "administrator", "member", "restricted"].includes(status);
+  } catch {
+    return false;
+  }
+}
+
+export async function claimTaskReward(userId, taskId, botToken = process.env.BOT_TOKEN) {
+  const uid = String(userId || "");
+  const tid = Number(taskId);
+  if (!uid || !Number.isInteger(tid) || tid <= 0) {
+    return { ok: false, error: "المهمة غير صالحة.", status: 400 };
+  }
+  if (!(await ensureReady())) {
+    return { ok: false, error: "قاعدة البيانات غير متصلة حالياً.", status: 503 };
+  }
+
+  const taskRes = await pool.query(
+    `SELECT * FROM miniapp_tasks WHERE id = $1 LIMIT 1`,
+    [tid]
+  );
+  const task = taskRes.rows[0];
+  if (!task) {
+    return { ok: false, error: "المهمة غير موجودة أو تم حذفها.", status: 404 };
+  }
+  if (new Date(task.expires_at).getTime() <= Date.now()) {
+    return { ok: false, error: "انتهت مدة هذه المهمة.", status: 410 };
+  }
+
+  // Already claimed?
+  const claimedCheck = await pool.query(
+    `SELECT 1 FROM miniapp_task_claims WHERE task_id = $1 AND user_id = $2 LIMIT 1`,
+    [tid, uid]
+  );
+  if (claimedCheck.rowCount > 0) {
+    return { ok: false, error: "لقد استلمت جائزة هذه المهمة بالفعل.", status: 409 };
+  }
+
+  if (task.kind === "channel") {
+    const joined = await verifyTelegramMembership(task.target, uid, botToken);
+    if (!joined) {
+      return {
+        ok: false,
+        error: "لم نتحقق من اشتراكك بعد. انضم أولاً ثم اضغط تحقق واستلم.",
+        status: 400,
+      };
+    }
+  } else if (task.kind === "game") {
+    const progRes = await pool.query(
+      `SELECT progress FROM miniapp_task_progress WHERE task_id = $1 AND user_id = $2 LIMIT 1`,
+      [tid, uid]
+    );
+    const progress = Number(progRes.rows[0]?.progress || 0);
+    if (progress < Number(task.goal_count || 1)) {
+      return {
+        ok: false,
+        error: `التقدم الحالي ${progress}/${task.goal_count}. أكمل المطلوب أولاً.`,
+        status: 400,
+      };
+    }
+  }
+
+  // Atomically claim + credit wallet coins
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const ins = await client.query(
+      `INSERT INTO miniapp_task_claims (task_id, user_id)
+       VALUES ($1, $2)
+       ON CONFLICT DO NOTHING
+       RETURNING task_id`,
+      [tid, uid]
+    );
+    if (ins.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return { ok: false, error: "لقد استلمت جائزة هذه المهمة بالفعل.", status: 409 };
+    }
+    const wallet = await creditWalletCoins(uid, Number(task.reward_coins || 0), client);
+    await client.query("COMMIT");
+    return {
+      ok: true,
+      earned: Number(task.reward_coins || 0),
+      wallet,
+    };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("[TASKS] claimTaskReward failed:", err?.message || err);
+    return { ok: false, error: "تعذّر تسليم الجائزة حالياً.", status: 500 };
+  } finally {
+    client.release();
+  }
+}

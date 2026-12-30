@@ -228,7 +228,7 @@ function WoodenDisc({
   equippedName?: string;
   className?: string;
 }) {
-  if (side === 1 && equippedImg) {
+  if (equippedImg) {
     return (
       <img
         src={equippedImg}
@@ -324,6 +324,7 @@ export function Connect4Game({
   const dropTimerRef = useRef<number | null>(null);
   const lastStreamAtRef = useRef(0);
   const playerDisc = getDiscById(equippedDiscId);
+  const oppDisc = isOnline ? getDiscById(online.opponent?.discId) : null;
   const isOver = winner !== 0;
 
   useEffect(() => {
@@ -702,8 +703,8 @@ export function Connect4Game({
               >
                 <WoodenDisc
                   side={turn}
-                  equippedImg={turn === 1 ? playerDisc?.image : null}
-                  equippedName={playerDisc?.name}
+                  equippedImg={turn === 1 ? playerDisc?.image : oppDisc?.image}
+                  equippedName={turn === 1 ? playerDisc?.name : oppDisc?.name}
                 />
               </div>
             )}
@@ -770,8 +771,8 @@ export function Connect4Game({
               >
                 <WoodenDisc
                   side={dropping.piece}
-                  equippedImg={dropping.piece === 1 ? playerDisc?.image : null}
-                  equippedName={playerDisc?.name}
+                  equippedImg={dropping.piece === 1 ? playerDisc?.image : oppDisc?.image}
+                  equippedName={dropping.piece === 1 ? playerDisc?.name : oppDisc?.name}
                 />
               </div>
             )}
@@ -805,8 +806,8 @@ export function Connect4Game({
                       >
                         <WoodenDisc
                           side={val as 1 | 2}
-                          equippedImg={val === 1 ? playerDisc?.image : null}
-                          equippedName={playerDisc?.name}
+                          equippedImg={val === 1 ? playerDisc?.image : oppDisc?.image}
+                          equippedName={val === 1 ? playerDisc?.name : oppDisc?.name}
                         />
                       </div>
                     )}

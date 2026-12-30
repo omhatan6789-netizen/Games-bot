@@ -140,3 +140,84 @@ export async function compressBannerFile(file: File): Promise<string> {
     source.cleanup?.();
   }
 }
+
+export function isVideoMediaUrl(url?: string | null): boolean {
+  if (!url || typeof url !== "string") return false;
+  const trimmed = url.trim().toLowerCase();
+  if (trimmed.startsWith("data:video/")) return true;
+  return /\.(mp4|webm)(\?|#|$)/.test(trimmed);
+}
+
+export function isGifFile(file: File): boolean {
+  const mime = (file.type || "").toLowerCase();
+  const name = (file.name || "").toLowerCase();
+  return mime === "image/gif" || name.endsWith(".gif");
+}
+
+export function isVideoFile(file: File): boolean {
+  const mime = (file.type || "").toLowerCase();
+  const name = (file.name || "").toLowerCase();
+  return mime.startsWith("video/") || /\.(mp4|webm|mov)$/.test(name);
+}
+
+function getVideoDurationSeconds(file: File): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    video.preload = "metadata";
+    video.muted = true;
+    video.playsInline = true;
+    const cleanup = () => {
+      URL.revokeObjectURL(url);
+      video.removeAttribute("src");
+    };
+    video.onloadedmetadata = () => {
+      const dur = video.duration;
+      cleanup();
+      if (Number.isFinite(dur) && dur > 0) resolve(dur);
+      else reject(new Error("INVALID_VIDEO"));
+    };
+    video.onerror = () => {
+      cleanup();
+      reject(new Error("INVALID_VIDEO"));
+    };
+    video.src = url;
+  });
+}
+
+/**
+ * Validates and encodes GIF or short video (<= 20s) for avatar/banner.
+ * Throws typed error messages: "VIDEO_TOO_LONG", "VIDEO_TOO_LARGE", "INVALID_VIDEO", "UNSUPPORTED_VIDEO".
+ */
+export async function readAnimatedMediaFile(
+  file: File,
+  kind: "avatar" | "banner"
+): Promise<string> {
+  const maxBytes = kind === "avatar" ? 1_650_000 : 2_350_000;
+  if (isGifFile(file)) {
+    if (file.size > maxBytes) {
+      throw new Error("VIDEO_TOO_LARGE");
+    }
+    return readFileAsDataUrl(file);
+  }
+  if (isVideoFile(file)) {
+    const mime = (file.type || "").toLowerCase();
+    if (mime && mime !== "video/mp4" && mime !== "video/webm") {
+      throw new Error("UNSUPPORTED_VIDEO");
+    }
+    const duration = await getVideoDurationSeconds(file);
+    if (duration > 20.5) {
+      throw new Error("VIDEO_TOO_LONG");
+    }
+    if (file.size > maxBytes) {
+      throw new Error("VIDEO_TOO_LARGE");
+    }
+    const rawDataUrl = await readFileAsDataUrl(file);
+    if (rawDataUrl.startsWith("data:video/mp4;") || rawDataUrl.startsWith("data:video/webm;")) {
+      return rawDataUrl;
+    }
+    throw new Error("UNSUPPORTED_VIDEO");
+  }
+  throw new Error("NOT_MEDIA");
+}
+

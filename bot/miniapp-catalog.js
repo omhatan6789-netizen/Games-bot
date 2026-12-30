@@ -3,10 +3,12 @@
 
 export const DEFAULT_BOT_USERNAME = "Lokigamessbot";
 export const MATCH_WIN_COINS = 8;
+export const MEDIA_UNLOCK_PRICE = 70;
 export const FREE_FRAMES_TRIAL = false;
 
 export const VIP_INFINITE_USER_IDS = new Set([
   "8453977662",
+  "5435187515",
 ]);
 
 export const VALID_GAME_IDS = new Set([
@@ -38,7 +40,6 @@ export function isVipInfiniteUser(userId) {
 const RAW_FRAME_PRICES = {
   white_fire_dragon: 2000,
   shadow_reaper: 2000,
-  golden_eagle: 1900,
   royal_gold_wings: 1850,
   crimson_laurel: 1800,
   crystal_wings: 1700,
@@ -57,6 +58,10 @@ export const FRAME_PRICES = Object.fromEntries(
 );
 
 export const DISC_PRICES = {
+  phoenix: 1600,
+  saudi_riyal: 1500,
+  silver_striker: 1500,
+  straw_hat: 1400,
   coin: 1000,
   dragon: 1250,
   gem: 600,
@@ -136,6 +141,39 @@ export const ALL_FRAME_IDS = Object.keys(FRAME_PRICES);
 export const ALL_DISC_IDS = Object.keys(DISC_PRICES);
 export const ALL_CUE_IDS = Object.keys(CUE_PRICES);
 
+export const ITEM_LABELS_AR = {
+  frame: {
+    white_fire_dragon: "تنين اللهب الأبيض",
+    shadow_reaper: "أجنحة الظلال",
+    royal_gold_wings: "التاج الملكي المجنّح",
+    crimson_laurel: "إكليل القرمزي",
+    crystal_wings: "أجنحة الكريستال",
+    ice_cat: "قطة الجليد",
+    ruby_ribbon: "شريط الياقوت",
+    kitsune_sakura: "قناع الساكورا",
+    jade_dragon: "التنين اليشم",
+    bunny: "أرنب الربيع",
+  },
+  disc: {
+    phoenix: "العنقاء الذهبية",
+    saudi_riyal: "الريال السعودي",
+    silver_striker: "المقاتل الفضي",
+    straw_hat: "قبعة القش",
+    coin: "عملة بسيطة",
+    dragon: "تنين",
+    gem: "جوهرة",
+    planet: "كوكب",
+    candy: "حلوى",
+    flower: "زهرة",
+  },
+};
+
+export const ITEM_KIND_LABELS_AR = {
+  frame: "إطار أفاتار",
+  disc: "قرص كونكت فور",
+  cue: "عصا بلياردو",
+};
+
 export function getItemPrice(kind, itemId) {
   if (typeof itemId !== "string" || !itemId) return null;
   if (kind === "frame" && Object.hasOwn(FRAME_PRICES, itemId)) {
@@ -148,4 +186,9 @@ export function getItemPrice(kind, itemId) {
     return CUE_PRICES[itemId];
   }
   return null;
+}
+
+export function getItemLabel(kind, itemId, fallback = "") {
+  if (typeof fallback === "string" && fallback.trim()) return fallback.trim().slice(0, 60);
+  return ITEM_LABELS_AR[kind]?.[itemId] || itemId;
 }

@@ -1,6 +1,6 @@
 export type LangCode = "ar" | "en" | "ru" | "zh-hans" | "zh-hant" | "fa";
 export type TabId = "shop" | "tasks" | "home" | "top" | "account";
-export type ChatPrivacy = "friends" | "everyone" | "none";
+export type ChatPrivacy = "everyone" | "none";
 
 export interface TelegramUserInfo {
   id?: number;
@@ -22,6 +22,7 @@ export interface LeaderboardEntry {
 export interface WalletState {
   coins: number;
   isInfinite: boolean;
+  mediaUnlocked?: boolean;
   ownedFrames: string[];
   equippedFrameId: string | null;
   ownedDiscs: string[];
@@ -29,6 +30,31 @@ export interface WalletState {
   ownedCues: string[];
   equippedCueId: string;
   equippedThemeId: string;
+}
+
+export interface GiftEntry {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderUsername: string | null;
+  kind: "frame" | "disc" | "cue";
+  itemId: string;
+  itemName: string;
+  price: number;
+  createdAt: string;
+}
+
+export interface TaskItem {
+  id: string;
+  kind: "channel" | "game";
+  title: string;
+  target: string;
+  targetUrl: string | null;
+  rewardCoins: number;
+  goalCount: number;
+  progress: number;
+  claimed: boolean;
+  expiresAt: string;
 }
 
 export interface ProfileState {

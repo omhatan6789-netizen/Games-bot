@@ -4,21 +4,29 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Coins,
+  Film,
   Gift,
   Globe,
   ImagePlus,
-  MailPlus,
   MessageCircle,
   Moon,
   Package,
+  Sparkles,
   Sun,
   Trash2,
-  Users,
-  UsersRound,
 } from "lucide-react";
 import { BRAND_NAME, LANGUAGE_OPTIONS, type TranslationDict } from "./i18n";
-import { compressAvatarFile, compressBannerFile } from "./imageUpload";
+import {
+  compressAvatarFile,
+  compressBannerFile,
+  isGifFile,
+  isVideoFile,
+  isVideoMediaUrl,
+  readAnimatedMediaFile,
+} from "./imageUpload";
 import { PlayerAvatar } from "./PlayerAvatar";
+import { MEDIA_UNLOCK_PRICE } from "./shopCatalog";
 import type { ChatPrivacy, LangCode, SheetKey, TelegramUserInfo } from "./types";
 
 interface AccountViewProps {
@@ -35,6 +43,10 @@ interface AccountViewProps {
   ownedItemsCount?: number;
   hasCustomAvatar?: boolean;
   customBanner?: string | null;
+  mediaUnlocked?: boolean;
+  isInfinite?: boolean;
+  coins?: number;
+  onUnlockMedia?: () => Promise<boolean> | void;
   onChangeCustomAvatar: (dataUrl: string | null) => void;
   onChangeCustomBanner: (dataUrl: string | null) => void;
   onToast: (msg: string) => void;
@@ -42,9 +54,6 @@ interface AccountViewProps {
     matches: number;
     winRate: number;
     rank: number | null;
-    friends: number;
-    groups: number;
-    invites: number;
   };
   onOpenSheet: (sheet: SheetKey) => void;
 }
@@ -63,6 +72,10 @@ export function AccountView({
   ownedItemsCount = 0,
   hasCustomAvatar = false,
   customBanner = null,
+  mediaUnlocked = false,
+  isInfinite = false,
+  coins = 0,
+  onUnlockMedia,
   onChangeCustomAvatar,
   onChangeCustomBanner,
   onToast,
@@ -70,7 +83,10 @@ export function AccountView({
   onOpenSheet,
 }: AccountViewProps) {
   const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const [unlockingMedia, setUnlockingMedia] = useState(false);
   const langMenuRef = useRef<HTMLDivElement>(null);
+
+  const canUseAnimated = Boolean(mediaUnlocked || isInfinite);
 
   useEffect(() => {
     if (!langMenuOpen) return;
@@ -83,16 +99,39 @@ export function AccountView({
     return () => document.removeEventListener("mousedown", onOutside);
   }, [langMenuOpen]);
 
+  const handleMediaError = (err: unknown, fallbackMsg: string) => {
+    const code = err instanceof Error ? err.message : "";
+    if (code === "VIDEO_TOO_LONG") {
+      onToast("مدة الفيديو يجب أن لا تتجاوز 20 ثانية");
+    } else if (code === "VIDEO_TOO_LARGE") {
+      onToast("حجم الفيديو أو الصورة المتحركة كبير جداً، اختر ملفاً أصغر");
+    } else if (code === "UNSUPPORTED_VIDEO") {
+      onToast("يدعم الفيديو بصيغة MP4 أو WebM فقط");
+    } else {
+      onToast(fallbackMsg);
+    }
+  };
+
   const handleAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const inputEl = e.currentTarget;
     const file = inputEl.files?.[0];
     if (!file) return;
     try {
-      const dataUrl = await compressAvatarFile(file);
-      onChangeCustomAvatar(dataUrl);
-      onToast("تم تحديث صورة الأفاتار");
-    } catch {
-      onToast("تعذّر تحميل الصورة، جرّب صورة بصيغة JPG أو PNG");
+      if (isVideoFile(file) || isGifFile(file)) {
+        if (!canUseAnimated) {
+          onToast(`يلزم تفعيل ميزة الفيديو والصور المتحركة (${MEDIA_UNLOCK_PRICE} عملة) أولاً`);
+          return;
+        }
+        const dataUrl = await readAnimatedMediaFile(file, "avatar");
+        onChangeCustomAvatar(dataUrl);
+        onToast("تم تحديث الأفاتار المتحرك");
+      } else {
+        const dataUrl = await compressAvatarFile(file);
+        onChangeCustomAvatar(dataUrl);
+        onToast("تم تحديث صورة الأفاتار");
+      }
+    } catch (err) {
+      handleMediaError(err, "تعذّر تحميل الصورة، جرّب صورة بصيغة JPG أو PNG");
     } finally {
       inputEl.value = "";
     }
@@ -103,13 +142,37 @@ export function AccountView({
     const file = inputEl.files?.[0];
     if (!file) return;
     try {
-      const dataUrl = await compressBannerFile(file);
-      onChangeCustomBanner(dataUrl);
-      onToast("تم تحديث خلفية الحساب");
-    } catch {
-      onToast("تعذّر تحميل الخلفية، جرّب صورة بصيغة JPG أو PNG");
+      if (isVideoFile(file) || isGifFile(file)) {
+        if (!canUseAnimated) {
+          onToast(`يلزم تفعيل ميزة الفيديو والصور المتحركة (${MEDIA_UNLOCK_PRICE} عملة) أولاً`);
+          return;
+        }
+        const dataUrl = await readAnimatedMediaFile(file, "banner");
+        onChangeCustomBanner(dataUrl);
+        onToast("تم تحديث الخلفية المتحركة");
+      } else {
+        const dataUrl = await compressBannerFile(file);
+        onChangeCustomBanner(dataUrl);
+        onToast("تم تحديث خلفية الحساب");
+      }
+    } catch (err) {
+      handleMediaError(err, "تعذّر تحميل الخلفية، جرّب صورة بصيغة JPG أو PNG");
     } finally {
       inputEl.value = "";
+    }
+  };
+
+  const handleUnlockClick = async () => {
+    if (!onUnlockMedia || canUseAnimated || unlockingMedia) return;
+    if (!isInfinite && coins < MEDIA_UNLOCK_PRICE) {
+      onToast(`رصيدك غير كافٍ، تحتاج ${MEDIA_UNLOCK_PRICE} عملة لتفعيل الميزة`);
+      return;
+    }
+    setUnlockingMedia(true);
+    try {
+      await onUnlockMedia();
+    } finally {
+      setUnlockingMedia(false);
     }
   };
 
@@ -119,13 +182,7 @@ export function AccountView({
 
   const currentLang = LANGUAGE_OPTIONS.find((item) => item.code === lang) || LANGUAGE_OPTIONS[0];
   const ChevronIcon = isRtl ? ChevronLeft : ChevronRight;
-
-  const privacyLabel =
-    chatPrivacy === "friends"
-      ? t.chatFriends
-      : chatPrivacy === "everyone"
-        ? t.chatEveryone
-        : t.chatNone;
+  const privacyLabel = chatPrivacy === "none" ? t.chatNone : t.chatEveryone;
 
   return (
     <div className="space-y-4 pb-28">
@@ -133,19 +190,19 @@ export function AccountView({
       <input
         id="loki-avatar-upload"
         type="file"
-        accept="image/*"
+        accept={canUseAnimated ? "image/*,video/mp4,video/webm" : "image/png,image/jpeg,image/jpg,image/webp"}
         className="sr-only"
         onChange={handleAvatarFile}
       />
       <input
         id="loki-banner-upload"
         type="file"
-        accept="image/*"
+        accept={canUseAnimated ? "image/*,video/mp4,video/webm" : "image/png,image/jpeg,image/jpg,image/webp"}
         className="sr-only"
         onChange={handleBannerFile}
       />
 
-      {/* Profile Hero Backdrop (supports custom uploaded background behind header, avatar & name) */}
+      {/* Profile Hero Backdrop */}
       <section
         className={`relative -mx-4 overflow-hidden px-4 pb-7 pt-3 ${
           customBanner ? "rounded-b-[32px] shadow-xl shadow-black/25" : ""
@@ -153,11 +210,22 @@ export function AccountView({
       >
         {customBanner && (
           <>
-            <img
-              src={customBanner}
-              alt=""
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-            />
+            {isVideoMediaUrl(customBanner) ? (
+              <video
+                src={customBanner}
+                autoPlay
+                loop
+                muted
+                playsInline
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+              />
+            ) : (
+              <img
+                src={customBanner}
+                alt=""
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+              />
+            )}
             <div
               className="pointer-events-none absolute inset-0"
               style={{
@@ -246,7 +314,7 @@ export function AccountView({
           </div>
         </header>
 
-        {/* Centered Avatar (tap label to upload manual avatar natively) & Name */}
+        {/* Centered Avatar & Name */}
         <div className="relative z-10 mt-5 flex flex-col items-center text-center">
           <div className="relative inline-flex items-center justify-center">
             <label
@@ -293,10 +361,20 @@ export function AccountView({
           >
             {displayName}
           </h2>
+          {user?.id && (
+            <span
+              className={`mt-1 text-[11px] font-bold tabular-nums ${
+                customBanner ? "text-white/80" : "text-slate-400 dark:text-violet-300/60"
+              }`}
+              dir="ltr"
+            >
+              ID: {user.id}
+            </span>
+          )}
         </div>
 
-        {/* Subtle bottom-corner background picker & clear button */}
-        <div className="relative z-20 mt-3 flex items-center justify-end gap-2">
+        {/* Bottom-corner background picker & clear button */}
+        <div className="relative z-20 mt-3 flex flex-wrap items-center justify-end gap-2">
           {customBanner && (
             <button
               type="button"
@@ -324,8 +402,8 @@ export function AccountView({
         </div>
       </section>
 
-      {/* 4-column stat row */}
-      <section className="grid grid-cols-4 divide-x divide-violet-200/70 rounded-2xl border border-violet-200/80 bg-white/95 py-3.5 dark:divide-[#2e2258] dark:border-[#30245c] dark:bg-[#191233]/95 rtl:divide-x-reverse">
+      {/* 3-column stat row */}
+      <section className="grid grid-cols-3 divide-x divide-violet-200/70 rounded-2xl border border-violet-200/80 bg-white/95 py-3.5 dark:divide-[#2e2258] dark:border-[#30245c] dark:bg-[#191233]/95 rtl:divide-x-reverse">
         <div className="flex flex-col items-center">
           <span className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
             {stats.matches}
@@ -350,25 +428,52 @@ export function AccountView({
             {t.rank}
           </span>
         </div>
-        <div className="flex flex-col items-center">
-          <span className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
-            {stats.friends}
-          </span>
-          <span className="mt-0.5 text-[11px] text-slate-500 dark:text-violet-200/65">
-            {t.friends}
-          </span>
-        </div>
       </section>
 
-      {/* Menu Group 1 */}
+      {/* Animated Avatar / Video Unlock Card */}
+      <section className="flex items-center justify-between gap-3 rounded-3xl border border-violet-200/80 bg-white/95 p-4 dark:border-[#30245c] dark:bg-[#191233]/95">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-fuchsia-500/20 to-violet-500/20 text-fuchsia-600 dark:text-fuchsia-300">
+            <Film className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-extrabold text-slate-900 dark:text-white">
+              فيديو وصور متحركة للأفاتار والخلفية
+            </p>
+            <p className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-violet-200/65">
+              {canUseAnimated
+                ? isInfinite
+                  ? "مفعّل مجاناً لحسابك الـ VIP (حتى 20 ثانية)"
+                  : "مفعّل على حسابك (GIF أو MP4 حتى 20 ثانية)"
+                : `تفعيل لمرة واحدة بـ ${MEDIA_UNLOCK_PRICE} عملة لدعم الفيديو و GIF حتى 20 ثانية`}
+            </p>
+          </div>
+        </div>
+
+        {canUseAnimated ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-3 py-1.5 text-xs font-extrabold text-emerald-600 dark:text-emerald-300">
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>مفعّل</span>
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={handleUnlockClick}
+            disabled={unlockingMedia}
+            className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-2xl bg-gradient-to-l from-amber-300 via-amber-400 to-yellow-300 px-3.5 text-xs font-black text-amber-950 shadow-sm transition hover:brightness-105 active:scale-95 disabled:opacity-50"
+          >
+            <Coins className="h-3.5 w-3.5" />
+            <span className="tabular-nums">{unlockingMedia ? "..." : MEDIA_UNLOCK_PRICE}</span>
+          </button>
+        )}
+      </section>
+
+      {/* Menu Group 1 (Collections & Gifts only) */}
       <section className="overflow-hidden rounded-3xl border border-violet-200/80 bg-white/95 divide-y divide-violet-200/60 dark:border-[#30245c] dark:bg-[#191233]/95 dark:divide-[#291f4f]">
         {[
-          { key: "frames" as const, label: t.framesAndLook, icon: Package, count: ownedItemsCount > 0 ? ownedItemsCount : null, desc: null },
-          { key: "friends" as const, label: t.friends, icon: Users, count: stats.friends, desc: null },
-          { key: "groups" as const, label: t.myGroups, icon: UsersRound, count: stats.groups, desc: t.myGroupsDesc },
-          { key: "invites" as const, label: t.myInvites, icon: MailPlus, count: stats.invites, desc: null },
-          { key: "gifts" as const, label: t.gifts, icon: Gift, count: null, desc: null },
-        ].map(({ key, label, icon: Icon, count, desc }) => (
+          { key: "frames" as const, label: t.framesAndLook, icon: Package, count: ownedItemsCount > 0 ? ownedItemsCount : null },
+          { key: "gifts" as const, label: t.gifts, icon: Gift, count: null },
+        ].map(({ key, label, icon: Icon, count }) => (
           <button
             key={key}
             type="button"
@@ -377,16 +482,9 @@ export function AccountView({
           >
             <div className="flex min-w-0 items-center gap-3.5">
               <Icon className="h-5 w-5 shrink-0 text-violet-500 dark:text-violet-300" />
-              <div className="min-w-0">
-                <span className="block text-sm font-bold text-slate-900 dark:text-white">
-                  {label}
-                </span>
-                {desc && (
-                  <span className="mt-0.5 block text-xs text-slate-500 dark:text-violet-200/65">
-                    {desc}
-                  </span>
-                )}
-              </div>
+              <span className="block text-sm font-bold text-slate-900 dark:text-white">
+                {label}
+              </span>
             </div>
 
             <div className="flex shrink-0 items-center gap-2 text-slate-400 dark:text-violet-300/60">

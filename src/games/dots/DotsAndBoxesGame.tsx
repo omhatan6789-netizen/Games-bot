@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Flag, RotateCcw } from "lucide-react";
 import { GameEndScreen } from "../../miniapp/GameEndScreen";
 import { useGameReward } from "../../miniapp/GameRewardContext";
@@ -7,8 +7,13 @@ import { PlayerAvatar } from "../../miniapp/PlayerAvatar";
 import { SurrenderConfirmModal } from "../../miniapp/SurrenderConfirmModal";
 
 type Difficulty = "سهل" | "متوسط" | "صعب";
-const ROWS = 4;
-const COLS = 4;
+
+const SLOT_COLORS = [
+  { line: "#dfb26b", fill: "rgba(223,178,107,0.34)", text: "#f2cb8b" },
+  { line: "#d4503f", fill: "rgba(212,80,63,0.34)", text: "#eb7f70" },
+  { line: "#48b89f", fill: "rgba(72,184,159,0.34)", text: "#7ee8cf" },
+  { line: "#8f7ef6", fill: "rgba(143,126,246,0.34)", text: "#c4baff" },
+];
 
 interface EdgeMove {
   kind: "h" | "v";
@@ -17,56 +22,71 @@ interface EdgeMove {
 }
 
 interface DotsState {
+  rows: number;
+  cols: number;
   h: number[][];
   v: number[][];
   boxes: number[][];
-  scores: [number, number];
+  scores: Record<number, number>;
 }
 
-function initialDots(): DotsState {
+function initialDots(rows: number, cols: number): DotsState {
   return {
-    h: Array.from({ length: ROWS + 1 }, () => Array(COLS).fill(0)),
-    v: Array.from({ length: ROWS }, () => Array(COLS + 1).fill(0)),
-    boxes: Array.from({ length: ROWS }, () => Array(COLS).fill(0)),
-    scores: [0, 0],
+    rows,
+    cols,
+    h: Array.from({ length: rows + 1 }, () => Array(cols).fill(-1)),
+    v: Array.from({ length: rows }, () => Array(cols + 1).fill(-1)),
+    boxes: Array.from({ length: rows }, () => Array(cols).fill(-1)),
+    scores: {},
   };
 }
 
 function listOpenEdges(s: DotsState): EdgeMove[] {
   const out: EdgeMove[] = [];
-  for (let y = 0; y <= ROWS; y++) {
-    for (let x = 0; x < COLS; x++) if (!s.h[y][x]) out.push({ kind: "h", r: y, c: x });
+  for (let y = 0; y <= s.rows; y++) {
+    for (let x = 0; x < s.cols; x++) if (s.h[y][x] < 0) out.push({ kind: "h", r: y, c: x });
   }
-  for (let y = 0; y < ROWS; y++) {
-    for (let x = 0; x <= COLS; x++) if (!s.v[y][x]) out.push({ kind: "v", r: y, c: x });
+  for (let y = 0; y < s.rows; y++) {
+    for (let x = 0; x <= s.cols; x++) if (s.v[y][x] < 0) out.push({ kind: "v", r: y, c: x });
   }
   return out;
 }
 
 function countSides(s: DotsState, r: number, c: number): number {
-  return (s.h[r][c] ? 1 : 0) + (s.h[r + 1][c] ? 1 : 0) + (s.v[r][c] ? 1 : 0) + (s.v[r][c + 1] ? 1 : 0);
+  return (
+    (s.h[r][c] >= 0 ? 1 : 0) +
+    (s.h[r + 1][c] >= 0 ? 1 : 0) +
+    (s.v[r][c] >= 0 ? 1 : 0) +
+    (s.v[r][c + 1] >= 0 ? 1 : 0)
+  );
 }
 
-function applyEdge(s: DotsState, e: EdgeMove, p: 1 | 2): { next: DotsState; closed: number } {
+function applyEdge(
+  s: DotsState,
+  e: EdgeMove,
+  ownerSlot: number
+): { next: DotsState; closed: number } {
   const next: DotsState = {
+    rows: s.rows,
+    cols: s.cols,
     h: s.h.map((row) => row.slice()),
     v: s.v.map((row) => row.slice()),
     boxes: s.boxes.map((row) => row.slice()),
-    scores: [s.scores[0], s.scores[1]],
+    scores: { ...s.scores },
   };
-  next[e.kind][e.r][e.c] = p;
+  next[e.kind][e.r][e.c] = ownerSlot;
   let closed = 0;
-  for (let a = 0; a < ROWS; a++) {
-    for (let b = 0; b < COLS; b++) {
+  for (let a = 0; a < s.rows; a++) {
+    for (let b = 0; b < s.cols; b++) {
       if (
-        !next.boxes[a][b] &&
-        next.h[a][b] &&
-        next.h[a + 1][b] &&
-        next.v[a][b] &&
-        next.v[a][b + 1]
+        next.boxes[a][b] < 0 &&
+        next.h[a][b] >= 0 &&
+        next.h[a + 1][b] >= 0 &&
+        next.v[a][b] >= 0 &&
+        next.v[a][b + 1] >= 0
       ) {
-        next.boxes[a][b] = p;
-        next.scores[p - 1]++;
+        next.boxes[a][b] = ownerSlot;
+        next.scores[ownerSlot] = (next.scores[ownerSlot] || 0) + 1;
         closed++;
       }
     }
@@ -77,18 +97,15 @@ function applyEdge(s: DotsState, e: EdgeMove, p: 1 | 2): { next: DotsState; clos
 function pickBotEdge(s: DotsState, difficulty: Difficulty): EdgeMove | null {
   const edges = listOpenEdges(s);
   if (!edges.length) return null;
-  if (difficulty === "سهل") {
-    return edges[Math.floor(Math.random() * edges.length)];
-  }
-  const scoring = edges.filter((e) => applyEdge(s, e, 2).closed > 0);
+  if (difficulty === "سهل") return edges[Math.floor(Math.random() * edges.length)];
+  const scoring = edges.filter((e) => applyEdge(s, e, 1).closed > 0);
   if (scoring.length) return scoring[Math.floor(Math.random() * scoring.length)];
-
   if (difficulty === "متوسط") {
     const safe = edges.filter((e) => {
-      const { next } = applyEdge(s, e, 2);
-      for (let r = 0; r < ROWS; r++) {
-        for (let c = 0; c < COLS; c++) {
-          if (!next.boxes[r][c] && countSides(next, r, c) === 3) return false;
+      const { next } = applyEdge(s, e, 1);
+      for (let r = 0; r < s.rows; r++) {
+        for (let c = 0; c < s.cols; c++) {
+          if (next.boxes[r][c] < 0 && countSides(next, r, c) === 3) return false;
         }
       }
       return true;
@@ -96,15 +113,14 @@ function pickBotEdge(s: DotsState, difficulty: Difficulty): EdgeMove | null {
     const pool = safe.length ? safe : edges;
     return pool[Math.floor(Math.random() * pool.length)];
   }
-
   let bestScore = Infinity;
   let bestMoves: EdgeMove[] = [];
   for (const e of edges) {
-    const { next } = applyEdge(s, e, 2);
+    const { next } = applyEdge(s, e, 1);
     let gives = 0;
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        if (!next.boxes[r][c] && countSides(next, r, c) === 3) gives++;
+    for (let r = 0; r < s.rows; r++) {
+      for (let c = 0; c < s.cols; c++) {
+        if (next.boxes[r][c] < 0 && countSides(next, r, c) === 3) gives++;
       }
     }
     if (gives < bestScore) {
@@ -139,60 +155,90 @@ export function DotsAndBoxesGame({
   const { customBanner } = useGameReward();
   const online = useOnlineMatch();
   const isOnline = online.isOnline;
-  const oppName = isOnline ? online.opponent?.name || botName : botName;
-  const oppAvatar = isOnline ? online.opponent?.photoUrl || botAvatar : botAvatar;
-  const oppFrameId = isOnline ? online.opponent?.frameId || null : null;
 
-  const [state, setState] = useState<DotsState>(initialDots);
-  const [turn, setTurn] = useState<1 | 2>(() =>
-    online.isOnline ? (online.turn === online.mySlot ? 1 : 2) : 1
+  const activePlayers = useMemo(() => {
+    if (!isOnline) return [];
+    return online.players
+      .map((p, idx) => (p ? { ...p, slot: idx } : null))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p));
+  }, [isOnline, online.players]);
+
+  const playerCount = isOnline ? Math.max(2, activePlayers.length) : 2;
+  const mySlot = isOnline ? online.myIndex : 0;
+  const gridSize = playerCount >= 3 ? 5 : 4;
+
+  const [state, setState] = useState<DotsState>(() => initialDots(gridSize, gridSize));
+  const [turnSlot, setTurnSlot] = useState<number>(() =>
+    online.isOnline ? online.turnIndex : 0
   );
   const [finished, setFinished] = useState(false);
   const [surrendered, setSurrendered] = useState(false);
   const [oppSurrendered, setOppSurrendered] = useState(false);
   const [confirmSurrender, setConfirmSurrender] = useState(false);
 
-  const reset = useCallback(() => {
-    setState(initialDots());
-    setTurn(1);
-    setFinished(false);
-    setSurrendered(false);
-    setOppSurrendered(false);
-    setConfirmSurrender(false);
-  }, []);
+  // Adjust grid when player count settles before first move.
+  useEffect(() => {
+    if (!isOnline) return;
+    const anyTaken = Object.keys(state.scores).length > 0 || state.h.some((r) => r.some((v) => v >= 0));
+    if (!anyTaken && state.rows !== gridSize) {
+      setState(initialDots(gridSize, gridSize));
+    }
+  }, [isOnline, gridSize, state.rows, state.scores, state.h]);
+
+  const getNextSlot = useCallback(
+    (curr: number): number => {
+      if (!isOnline) return curr === 0 ? 1 : 0;
+      const slots = activePlayers.map((p) => p.slot).sort((a, b) => a - b);
+      if (slots.length < 2) return curr;
+      const pos = slots.indexOf(curr);
+      return slots[(pos + 1) % slots.length];
+    },
+    [isOnline, activePlayers]
+  );
+
+  const reset = useCallback(
+    (nextTurn = 0) => {
+      setState(initialDots(gridSize, gridSize));
+      setTurnSlot(nextTurn);
+      setFinished(false);
+      setSurrendered(false);
+      setOppSurrendered(false);
+      setConfirmSurrender(false);
+    },
+    [gridSize]
+  );
+
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
 
   const playMove = useCallback(
-    (e: EdgeMove, p: 1 | 2, fromRemote = false) => {
+    (e: EdgeMove, ownerSlot: number, fromRemote = false) => {
       setState((prev) => {
-        if (prev[e.kind][e.r][e.c] !== 0) return prev;
-        const { next, closed } = applyEdge(prev, e, p);
-        const total = next.scores[0] + next.scores[1];
-        const nextTurnLocal: 1 | 2 = closed > 0 ? p : p === 1 ? 2 : 1;
-        if (isOnline && p === 1 && !fromRemote) {
-          const nextTurnSlot: 0 | 1 =
-            nextTurnLocal === 1 ? online.mySlot : online.mySlot === 0 ? 1 : 0;
-          online.sendMove("edge", e, { nextTurn: nextTurnSlot });
-          if (total >= ROWS * COLS) {
-            const wSlot: 0 | 1 | "draw" =
-              next.scores[0] > next.scores[1]
-                ? online.mySlot
-                : next.scores[1] > next.scores[0]
-                  ? online.mySlot === 0
-                    ? 1
-                    : 0
-                  : "draw";
-            online.sendFinish(wSlot, "اكتملت جميع المربعات");
+        if (prev[e.kind][e.r][e.c] >= 0) return prev;
+        const { next, closed } = applyEdge(prev, e, ownerSlot);
+        const total = Object.values(next.scores).reduce((sum, n) => sum + n, 0);
+        const totalBoxes = next.rows * next.cols;
+        const nextSlot = closed > 0 ? ownerSlot : getNextSlot(ownerSlot);
+
+        if (isOnline && !fromRemote) {
+          onlineRef.current.sendMove("edge", e, { nextTurn: nextSlot });
+          if (total >= totalBoxes) {
+            const entries = Object.entries(next.scores).sort((a, b) => b[1] - a[1]);
+            const topScore = entries[0]?.[1] ?? 0;
+            const tied = entries.filter((x) => x[1] === topScore);
+            const wSlot: number | "draw" = tied.length > 1 ? "draw" : Number(entries[0][0]);
+            onlineRef.current.sendFinish(wSlot, "اكتملت جميع المربعات");
           }
         }
-        if (total >= ROWS * COLS) {
+        if (total >= totalBoxes) {
           setFinished(true);
         } else if (closed === 0) {
-          setTurn(p === 1 ? 2 : 1);
+          setTurnSlot(nextSlot);
         }
         return next;
       });
     },
-    [isOnline, online]
+    [isOnline, getNextSlot]
   );
 
   const playMoveRef = useRef(playMove);
@@ -200,59 +246,79 @@ export function DotsAndBoxesGame({
 
   useEffect(() => {
     if (!isOnline) return;
-    return online.subscribe((pkt) => {
+    return onlineRef.current.subscribe((pkt) => {
       if (pkt.type === "rematch_start") {
-        reset();
-        setTurn(pkt.turn === online.mySlot ? 1 : 2);
+        reset(pkt.turn);
         return;
       }
       if (pkt.type === "event" && pkt.event.kind === "edge") {
+        if (!pkt.isReplay && pkt.event.fromSlot === onlineRef.current.myIndex) return;
         const mv = pkt.event.payload as EdgeMove | null;
         if (!mv) return;
-        const actor: 1 | 2 = pkt.event.fromSlot === online.mySlot ? 1 : 2;
-        playMoveRef.current(mv, actor, true);
+        playMoveRef.current(mv, pkt.event.fromSlot, true);
       }
     });
-  }, [isOnline, online, reset]);
+  }, [isOnline, reset]);
 
   useEffect(() => {
     if (!isOnline || online.status !== "finished" || finished) return;
     if (online.winReason === "forfeit") {
-      if (online.winnerSlot === online.mySlot) setOppSurrendered(true);
+      if (online.winnerSlot === mySlot) setOppSurrendered(true);
       else setSurrendered(true);
       setFinished(true);
     }
-  }, [isOnline, online.status, online.winnerSlot, online.winReason, online.mySlot, finished]);
+  }, [isOnline, online.status, online.winnerSlot, online.winReason, mySlot, finished]);
 
   useEffect(() => {
-    if (isOnline || finished || turn !== 2) return;
+    if (isOnline || finished || turnSlot !== 1) return;
     const id = window.setTimeout(() => {
       const move = pickBotEdge(state, difficulty);
-      if (move) playMove(move, 2);
+      if (move) playMove(move, 1);
     }, 520);
     return () => window.clearTimeout(id);
-  }, [isOnline, state, turn, finished, difficulty, playMove]);
+  }, [isOnline, state, turnSlot, finished, difficulty, playMove]);
 
-  const cell = 64;
-  const pad = 24;
-  const size = COLS * cell + pad * 2;
-  const winner: 1 | 2 | "draw" = oppSurrendered
-    ? 1
+  const cell = state.cols === 5 ? 54 : 64;
+  const pad = 22;
+  const size = state.cols * cell + pad * 2;
+  const myScore = state.scores[mySlot] || 0;
+  const oppScore = isOnline
+    ? activePlayers
+        .filter((p) => p.slot !== mySlot)
+        .reduce((max, p) => Math.max(max, state.scores[p.slot] || 0), 0)
+    : state.scores[1] || 0;
+
+  const currentActorName = isOnline
+    ? activePlayers.find((p) => p.slot === turnSlot)?.name || "لاعب"
+    : botName;
+  const oppLeader = isOnline
+    ? [...activePlayers]
+        .filter((p) => p.slot !== mySlot)
+        .sort((a, b) => (state.scores[b.slot] || 0) - (state.scores[a.slot] || 0))[0]
+    : null;
+  const oppName = oppLeader?.name || botName;
+  const oppAvatar = oppLeader?.photoUrl || botAvatar;
+  const oppFrameId = oppLeader?.frameId || null;
+
+  const outcome: "win" | "loss" | "draw" = oppSurrendered
+    ? "win"
     : surrendered
-      ? 2
-      : state.scores[0] > state.scores[1]
-        ? 1
-        : state.scores[1] > state.scores[0]
-          ? 2
+      ? "loss"
+      : myScore > oppScore
+        ? "win"
+        : myScore < oppScore
+          ? "loss"
           : "draw";
+
+  const isMyTurn = !online.isSpectator && turnSlot === mySlot;
 
   return (
     <div
-      className="loki-wood-bg dark relative flex h-dvh flex-col items-center justify-center overflow-hidden px-4 text-[#f6ead7]"
+      className="loki-wood-bg dark relative flex h-dvh flex-col items-center justify-center overflow-hidden px-3 text-[#f6ead7]"
       dir="rtl"
     >
       <div
-        className={`absolute left-1/2 top-3 z-20 w-[calc(100%-1.5rem)] max-w-[410px] -translate-x-1/2 space-y-2 transition-all duration-500 ${
+        className={`absolute left-1/2 top-3 z-20 w-[calc(100%-1.5rem)] max-w-[430px] -translate-x-1/2 space-y-2 transition-all duration-500 ${
           finished ? "pointer-events-none -translate-y-4 opacity-0" : "opacity-100"
         }`}
       >
@@ -265,59 +331,94 @@ export function DotsAndBoxesGame({
             <Flag className="h-3.5 w-3.5 text-[#d7ab71]" />
             <span>استسلام</span>
           </button>
-          <span className="rounded-full border border-[#c99c62]/40 bg-[#2f1e12]/90 px-3 py-1 text-[11px] font-extrabold text-[#f2d4a3]">
-            {difficulty}
+          <span className="rounded-full border border-[#c99c62]/40 bg-[#2f1e12]/90 px-3 py-1 text-[11px] font-extrabold text-[#f2d4a3] tabular-nums">
+            {isOnline ? `${playerCount} لاعبين` : difficulty}
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <div
-            className={`relative flex min-w-0 items-center justify-between gap-1.5 overflow-hidden rounded-xl border px-2 py-1.5 transition ${
-              turn === 1 && !finished
-                ? "border-[#d7ab71] bg-[#4b311d]/90 shadow-lg shadow-black/40"
-                : "border-[#6b472b]/65 bg-[#2f1e12]/90"
-            }`}
-          >
-            {customBanner && (
-              <>
-                <img
-                  src={customBanner}
-                  alt=""
-                  className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
-                />
-                <div className="pointer-events-none absolute inset-0 bg-[#1a0f08]/58" aria-hidden="true" />
-              </>
-            )}
-            <div className="relative z-10 flex min-w-0 items-center gap-1.5">
-              <PlayerAvatar
-                name={playerName}
-                photoUrl={playerAvatar}
-                frameId={playerFrameId}
-                size="xs"
-              />
-              <span className="truncate text-[11px] font-extrabold drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{playerName || "انت"}</span>
-            </div>
-            <span className="relative z-10 shrink-0 text-sm font-black text-[#f2cb8b] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{state.scores[0]}</span>
-          </div>
+        <div
+          className={`grid gap-1.5 ${
+            playerCount >= 4 ? "grid-cols-2" : playerCount === 3 ? "grid-cols-3" : "grid-cols-2"
+          }`}
+        >
+          {isOnline ? (
+            activePlayers.map((p) => {
+              const palette = SLOT_COLORS[p.slot % SLOT_COLORS.length];
+              const active = turnSlot === p.slot && !finished;
+              return (
+                <div
+                  key={p.slot}
+                  style={{
+                    borderColor: active ? palette.line : "rgba(107,71,43,0.65)",
+                    backgroundColor: active ? palette.fill : "rgba(47,30,18,0.9)",
+                  }}
+                  className="flex min-w-0 items-center justify-between gap-1.5 rounded-xl border px-2 py-1.5 transition"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <PlayerAvatar
+                      name={p.name}
+                      photoUrl={p.photoUrl}
+                      frameId={p.frameId}
+                      size="xs"
+                      className="!h-6 !w-6"
+                    />
+                    <span className="truncate text-[10px] font-extrabold">{p.name}</span>
+                  </div>
+                  <span
+                    className="shrink-0 text-sm font-black tabular-nums"
+                    style={{ color: palette.text }}
+                  >
+                    {state.scores[p.slot] || 0}
+                  </span>
+                </div>
+              );
+            })
+          ) : (
+            <>
+              <div
+                className={`relative flex min-w-0 items-center justify-between gap-1.5 overflow-hidden rounded-xl border px-2 py-1.5 transition ${
+                  turnSlot === 0 && !finished
+                    ? "border-[#d7ab71] bg-[#4b311d]/90"
+                    : "border-[#6b472b]/65 bg-[#2f1e12]/90"
+                }`}
+              >
+                {customBanner && (
+                  <>
+                    <img
+                      src={customBanner}
+                      alt=""
+                      className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
+                    />
+                    <div className="pointer-events-none absolute inset-0 bg-[#1a0f08]/58" aria-hidden="true" />
+                  </>
+                )}
+                <div className="relative z-10 flex min-w-0 items-center gap-1.5">
+                  <PlayerAvatar name={playerName} photoUrl={playerAvatar} frameId={playerFrameId} size="xs" />
+                  <span className="truncate text-[11px] font-extrabold">{playerName || "انت"}</span>
+                </div>
+                <span className="relative z-10 shrink-0 text-sm font-black text-[#f2cb8b] tabular-nums">{state.scores[0] || 0}</span>
+              </div>
 
-          <div
-            className={`flex min-w-0 items-center justify-between gap-1.5 rounded-xl border px-2 py-1.5 transition ${
-              turn === 2 && !finished
-                ? "border-[#d4503f] bg-[#462119]/90 shadow-lg shadow-black/40"
-                : "border-[#6b472b]/65 bg-[#2f1e12]/90"
-            }`}
-          >
-            <div className="flex min-w-0 items-center gap-1.5">
-              <PlayerAvatar name={oppName} photoUrl={oppAvatar} frameId={oppFrameId} isBot={!isOnline} size="xs" />
-              <span className="truncate text-[11px] font-extrabold">{oppName}</span>
-            </div>
-            <span className="shrink-0 text-sm font-black text-[#eb7f70] tabular-nums">{state.scores[1]}</span>
-          </div>
+              <div
+                className={`flex min-w-0 items-center justify-between gap-1.5 rounded-xl border px-2 py-1.5 transition ${
+                  turnSlot === 1 && !finished
+                    ? "border-[#d4503f] bg-[#462119]/90"
+                    : "border-[#6b472b]/65 bg-[#2f1e12]/90"
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <PlayerAvatar name={botName} photoUrl={botAvatar} isBot size="xs" />
+                  <span className="truncate text-[11px] font-extrabold">{botName}</span>
+                </div>
+                <span className="shrink-0 text-sm font-black text-[#eb7f70] tabular-nums">{state.scores[1] || 0}</span>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
       <div
-        className="relative z-10 w-full max-w-md space-y-2.5 origin-center transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        className="relative z-10 mt-10 w-full max-w-md space-y-2.5 origin-center transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
         style={{
           transform: finished ? "translateY(-22vh) scale(0.58)" : "translateY(0) scale(1)",
         }}
@@ -327,22 +428,22 @@ export function DotsAndBoxesGame({
             finished ? "opacity-0" : "opacity-100"
           }`}
         >
-          {turn === 1 ? "دورك — ارسم خطًا لإغلاق المربع" : `${botName} يرسم...`}
+          {isMyTurn ? "دورك — ارسم خطًا لإغلاق المربع" : `${currentActorName} يرسم...`}
         </p>
 
         <div className="loki-wood-board-frame flex justify-center rounded-[28px] p-3">
-          <svg viewBox={`0 0 ${size} ${size}`} className="w-full max-w-[330px] select-none">
+          <svg viewBox={`0 0 ${size} ${size}`} className="w-full max-w-[340px] select-none">
             {state.boxes.map((row, r) =>
               row.map((owner, c) =>
-                owner ? (
+                owner >= 0 ? (
                   <rect
                     key={`box-${r}-${c}`}
                     x={pad + c * cell + 5}
                     y={pad + r * cell + 5}
                     width={cell - 10}
                     height={cell - 10}
-                    rx={12}
-                    fill={owner === 1 ? "rgba(223,178,107,0.34)" : "rgba(212,80,63,0.34)"}
+                    rx={10}
+                    fill={SLOT_COLORS[owner % SLOT_COLORS.length].fill}
                   />
                 ) : null
               )
@@ -352,11 +453,14 @@ export function DotsAndBoxesGame({
               row.map((owner, c) => {
                 const x1 = pad + c * cell;
                 const y1 = pad + r * cell;
+                const palette = owner >= 0 ? SLOT_COLORS[owner % SLOT_COLORS.length] : null;
                 return (
                   <g
                     key={`h-${r}-${c}`}
-                    onClick={() => !finished && turn === 1 && !owner && playMove({ kind: "h", r, c }, 1)}
-                    className={!finished && turn === 1 && !owner ? "cursor-pointer" : ""}
+                    onClick={() =>
+                      !finished && isMyTurn && owner < 0 && playMove({ kind: "h", r, c }, mySlot)
+                    }
+                    className={!finished && isMyTurn && owner < 0 ? "cursor-pointer" : ""}
                   >
                     <line x1={x1} y1={y1} x2={x1 + cell} y2={y1} stroke="transparent" strokeWidth={22} />
                     <line
@@ -364,8 +468,8 @@ export function DotsAndBoxesGame({
                       y1={y1}
                       x2={x1 + cell - 6}
                       y2={y1}
-                      stroke={owner === 1 ? "#dfb26b" : owner === 2 ? "#d4503f" : "#5e3d24"}
-                      strokeWidth={owner ? 7 : 5}
+                      stroke={palette ? palette.line : "#5e3d24"}
+                      strokeWidth={palette ? 7 : 5}
                       strokeLinecap="round"
                     />
                   </g>
@@ -377,11 +481,14 @@ export function DotsAndBoxesGame({
               row.map((owner, c) => {
                 const x1 = pad + c * cell;
                 const y1 = pad + r * cell;
+                const palette = owner >= 0 ? SLOT_COLORS[owner % SLOT_COLORS.length] : null;
                 return (
                   <g
                     key={`v-${r}-${c}`}
-                    onClick={() => !finished && turn === 1 && !owner && playMove({ kind: "v", r, c }, 1)}
-                    className={!finished && turn === 1 && !owner ? "cursor-pointer" : ""}
+                    onClick={() =>
+                      !finished && isMyTurn && owner < 0 && playMove({ kind: "v", r, c }, mySlot)
+                    }
+                    className={!finished && isMyTurn && owner < 0 ? "cursor-pointer" : ""}
                   >
                     <line x1={x1} y1={y1} x2={x1} y2={y1 + cell} stroke="transparent" strokeWidth={22} />
                     <line
@@ -389,8 +496,8 @@ export function DotsAndBoxesGame({
                       y1={y1 + 6}
                       x2={x1}
                       y2={y1 + cell - 6}
-                      stroke={owner === 1 ? "#dfb26b" : owner === 2 ? "#d4503f" : "#5e3d24"}
-                      strokeWidth={owner ? 7 : 5}
+                      stroke={palette ? palette.line : "#5e3d24"}
+                      strokeWidth={palette ? 7 : 5}
                       strokeLinecap="round"
                     />
                   </g>
@@ -398,9 +505,9 @@ export function DotsAndBoxesGame({
               })
             )}
 
-            {Array.from({ length: ROWS + 1 }).map((_, r) =>
-              Array.from({ length: COLS + 1 }).map((_, c) => (
-                <circle key={`dot-${r}-${c}`} cx={pad + c * cell} cy={pad + r * cell} r={6} fill="#f5e6d3" />
+            {Array.from({ length: state.rows + 1 }).map((_, r) =>
+              Array.from({ length: state.cols + 1 }).map((_, c) => (
+                <circle key={`dot-${r}-${c}`} cx={pad + c * cell} cy={pad + r * cell} r={5.5} fill="#f5e6d3" />
               ))
             )}
           </svg>
@@ -409,9 +516,9 @@ export function DotsAndBoxesGame({
 
       <button
         type="button"
-        onClick={reset}
+        onClick={() => (isOnline ? online.requestRematch() : reset())}
         className={`loki-wood-btn-dark absolute bottom-6 z-20 flex w-[calc(100%-2rem)] max-w-md cursor-pointer items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-extrabold transition active:scale-[0.985] ${
-          finished ? "pointer-events-none translate-y-4 opacity-0" : "opacity-100"
+          finished || isOnline ? "pointer-events-none translate-y-4 opacity-0" : "opacity-100"
         }`}
       >
         <RotateCcw className="h-4 w-4 text-[#d7ab71]" />
@@ -432,26 +539,26 @@ export function DotsAndBoxesGame({
       {finished && (
         <GameEndScreen
           hasLiveShrunkBoard
-          outcome={winner === "draw" ? "draw" : winner === 1 ? "win" : "loss"}
+          outcome={outcome}
           reason={
             oppSurrendered
               ? `استسلم ${oppName}!`
               : surrendered
                 ? "اخترت الاستسلام"
-                : winner === 1
+                : outcome === "win"
                   ? "أغلقت أكبر عدد من المربعات"
-                  : winner === "draw"
+                  : outcome === "draw"
                     ? `تساويت مع ${oppName}`
                     : `تفوق ${oppName} بعدد المربعات`
           }
-          scoreText={`${state.scores[0]} - ${state.scores[1]}`}
+          scoreText={`${myScore} - ${oppScore}`}
           playerName={playerName || "انت"}
           playerAvatar={playerAvatar}
           playerFrameId={playerFrameId}
           botName={oppName}
           botAvatar={oppAvatar}
           botFrameId={oppFrameId}
-          onRematch={reset}
+          onRematch={() => reset()}
           onExit={onExit}
         />
       )}

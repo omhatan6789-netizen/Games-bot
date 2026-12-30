@@ -1,4 +1,5 @@
 import { Bot, User } from "lucide-react";
+import { isVideoMediaUrl } from "./imageUpload";
 import { getFrameById } from "./shopCatalog";
 
 interface PlayerAvatarProps {
@@ -38,13 +39,24 @@ export function PlayerAvatar({
   const pct = `${(scale * 100).toFixed(2)}%`;
 
   const innerContent = photoUrl ? (
-    <img
-      src={photoUrl}
-      alt={name || (isBot ? "𝒍𝒐𝒌𝒊" : "player")}
-      referrerPolicy="no-referrer"
-      draggable={false}
-      className="h-full w-full select-none object-cover"
-    />
+    isVideoMediaUrl(photoUrl) ? (
+      <video
+        src={photoUrl}
+        autoPlay
+        loop
+        muted
+        playsInline
+        className="h-full w-full select-none object-cover"
+      />
+    ) : (
+      <img
+        src={photoUrl}
+        alt={name || (isBot ? "𝒍𝒐𝒌𝒊" : "player")}
+        referrerPolicy="no-referrer"
+        draggable={false}
+        className="h-full w-full select-none object-cover"
+      />
+    )
   ) : isBot ? (
     <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-violet-500 via-purple-600 to-fuchsia-600 text-white">
       <Bot className="h-[52%] w-[52%]" />

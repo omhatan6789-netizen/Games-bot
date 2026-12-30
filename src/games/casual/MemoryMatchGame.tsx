@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Flag, RotateCcw } from "lucide-react";
 import { GameEndScreen } from "../../miniapp/GameEndScreen";
 import { useGameReward } from "../../miniapp/GameRewardContext";
@@ -9,22 +9,104 @@ import { SurrenderConfirmModal } from "../../miniapp/SurrenderConfirmModal";
 
 type Difficulty = "سهل" | "متوسط" | "صعب";
 
-const EMOJI_DECK = [
-  "🔥", "⚡", "🎯", "💎", "👑", "🚀", "🎮", "🍀", "🌙", "⭐",
-  "🎲", "🏆", "🧩", "🎨", "🎵", "🦋", "🦊", "🐼", "🦁", "🍉",
+const SLOT_COLORS = [
+  { border: "#dfb26b", bg: "rgba(223,178,107,0.26)", text: "#f7d996" },
+  { border: "#e06252", bg: "rgba(224,98,82,0.26)", text: "#ff9b8e" },
+  { border: "#48b89f", bg: "rgba(72,184,159,0.26)", text: "#7ee8cf" },
+  { border: "#8f7ef6", bg: "rgba(143,126,246,0.26)", text: "#c4baff" },
 ];
+
+interface ShapeDef {
+  id: string;
+  color: string;
+}
+
+const SHAPE_DECK: ShapeDef[] = [
+  { id: "circle", color: "#f59e0b" },
+  { id: "square", color: "#3b82f6" },
+  { id: "triangle", color: "#10b981" },
+  { id: "diamond", color: "#ec4899" },
+  { id: "star", color: "#facc15" },
+  { id: "hexagon", color: "#8b5cf6" },
+  { id: "heart", color: "#ef4444" },
+  { id: "cross", color: "#06b6d4" },
+  { id: "crescent", color: "#c084fc" },
+  { id: "ring", color: "#fb7185" },
+  { id: "pentagon", color: "#34d399" },
+  { id: "bolt", color: "#fde047" },
+  { id: "shield", color: "#60a5fa" },
+  { id: "drop", color: "#38bdf8" },
+  { id: "bowtie", color: "#f97316" },
+  { id: "crown", color: "#fbbf24" },
+];
+
+function ShapeGlyph({ id, color }: { id: string; color: string }) {
+  return (
+    <svg viewBox="0 0 40 40" className="h-[68%] w-[68%] drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]">
+      {id === "circle" && <circle cx="20" cy="20" r="13" fill={color} />}
+      {id === "square" && <rect x="8" y="8" width="24" height="24" rx="5" fill={color} />}
+      {id === "triangle" && <polygon points="20,6 34,32 6,32" fill={color} />}
+      {id === "diamond" && <polygon points="20,5 34,20 20,35 6,20" fill={color} />}
+      {id === "star" && (
+        <polygon
+          points="20,4 24.8,14 35.6,15.3 27.6,22.8 29.7,33.6 20,28.3 10.3,33.6 12.4,22.8 4.4,15.3 15.2,14"
+          fill={color}
+        />
+      )}
+      {id === "hexagon" && <polygon points="20,5 33,12.5 33,27.5 20,35 7,27.5 7,12.5" fill={color} />}
+      {id === "heart" && (
+        <path
+          d="M20 34 C10 27 5 21 5 14.5 C5 10 8.5 7 12.8 7 C15.8 7 18.4 8.7 20 11.2 C21.6 8.7 24.2 7 27.2 7 C31.5 7 35 10 35 14.5 C35 21 30 27 20 34 Z"
+          fill={color}
+        />
+      )}
+      {id === "cross" && (
+        <path d="M15 6 H25 V15 H34 V25 H25 V34 H15 V25 H6 V15 H15 Z" fill={color} />
+      )}
+      {id === "crescent" && (
+        <path
+          d="M26 7 A13.5 13.5 0 1 0 33 27 A11 11 0 1 1 26 7 Z"
+          fill={color}
+        />
+      )}
+      {id === "ring" && (
+        <circle cx="20" cy="20" r="11" fill="none" stroke={color} strokeWidth="6" />
+      )}
+      {id === "pentagon" && <polygon points="20,5 34,15.5 28.5,33 11.5,33 6,15.5" fill={color} />}
+      {id === "bolt" && <polygon points="23,4 9,22 19,22 17,36 31,18 21,18" fill={color} />}
+      {id === "shield" && (
+        <path d="M20 5 L33 10 V20 C33 28 26.5 33.5 20 36 C13.5 33.5 7 28 7 20 V10 Z" fill={color} />
+      )}
+      {id === "drop" && (
+        <path d="M20 5 C20 5 31 18 31 25 A11 11 0 0 1 9 25 C9 18 20 5 20 5 Z" fill={color} />
+      )}
+      {id === "bowtie" && (
+        <path d="M5 10 L20 20 L5 30 Z M35 10 L20 20 L35 30 Z" fill={color} />
+      )}
+      {id === "crown" && (
+        <path d="M5 30 L8 12 L15 20 L20 9 L25 20 L32 12 L35 30 Z" fill={color} />
+      )}
+    </svg>
+  );
+}
 
 interface CardItem {
   index: number;
   value: string;
-  matchedBy: "player" | "bot" | null;
+  color: string;
+  matchedBySlot: number | null;
 }
 
 function createDeck(pairs: number, seed?: number): CardItem[] {
   const rng = seed ? createSeededRng(seed) : Math.random;
-  const chosen = seededShuffle(EMOJI_DECK, rng).slice(0, pairs);
+  const chosen = seededShuffle(SHAPE_DECK, rng).slice(0, pairs);
   const doubled = seededShuffle([...chosen, ...chosen], rng);
-  return doubled.map((value, index) => ({ index, value, matchedBy: null }));
+  return doubled.map((s, index) => ({
+    index,
+    value: s.id,
+    color: s.color,
+    matchedBySlot: null,
+  }));
 }
 
 interface MemoryMatchGameProps {
@@ -49,45 +131,92 @@ export function MemoryMatchGame({
   const { customBanner } = useGameReward();
   const online = useOnlineMatch();
   const isOnline = online.isOnline;
-  const oppName = isOnline ? online.opponent?.name || botName : botName;
-  const oppAvatar = isOnline ? online.opponent?.photoUrl || botAvatar : botAvatar;
-  const oppFrameId = isOnline ? online.opponent?.frameId || null : null;
 
-  const pairs = isOnline ? 10 : difficulty === "سهل" ? 8 : 10;
-  const cols = pairs === 8 ? 4 : 5;
+  const activePlayers = useMemo(() => {
+    if (!isOnline) return [];
+    return online.players
+      .map((p, idx) => (p ? { ...p, slot: idx } : null))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p));
+  }, [isOnline, online.players]);
+
+  const playerCount = isOnline ? Math.max(2, activePlayers.length) : 2;
+  const mySlot = isOnline ? online.myIndex : 0;
+
+  // Scale board size with player count: 2 -> 8 pairs (16), 3 -> 10 pairs (20), 4 -> 12 pairs (24).
+  const pairs = isOnline
+    ? playerCount >= 4
+      ? 12
+      : playerCount === 3
+        ? 10
+        : 8
+    : difficulty === "سهل"
+      ? 8
+      : 10;
+  const cols = pairs === 12 ? 6 : pairs === 10 ? 5 : 4;
+
+  const [seedBase, setSeedBase] = useState(() => (isOnline ? online.seed : 0));
   const [cards, setCards] = useState<CardItem[]>(() =>
     createDeck(pairs, isOnline ? online.seed : undefined)
   );
   const [first, setFirst] = useState<number | null>(null);
   const [second, setSecond] = useState<number | null>(null);
-  const [turn, setTurn] = useState<"player" | "bot">(() =>
-    isOnline ? (online.turn === online.mySlot ? "player" : "bot") : "player"
+  const [turnSlot, setTurnSlot] = useState<number>(() =>
+    isOnline ? online.turnIndex : 0
   );
-  const [scores, setScores] = useState({ player: 0, bot: 0 });
+  const [scoresBySlot, setScoresBySlot] = useState<Record<number, number>>({});
   const [busy, setBusy] = useState(false);
   const [surrendered, setSurrendered] = useState(false);
   const [oppSurrendered, setOppSurrendered] = useState(false);
   const [confirmSurrender, setConfirmSurrender] = useState(false);
   const memoryRef = useRef<Map<number, string>>(new Map());
 
-  const finished = surrendered || oppSurrendered || cards.every((c) => c.matchedBy !== null);
-  const recallChance = difficulty === "سهل" ? 0.25 : difficulty === "متوسط" ? 0.55 : 0.9;
+  const finished =
+    surrendered || oppSurrendered || cards.every((c) => c.matchedBySlot !== null);
+  const recallChance =
+    difficulty === "سهل" ? 0.25 : difficulty === "متوسط" ? 0.55 : 0.9;
 
-  const reset = useCallback((nextSeed?: number) => {
-    setCards(createDeck(pairs, isOnline ? (nextSeed ?? online.seed) : undefined));
-    setFirst(null);
-    setSecond(null);
-    setTurn("player");
-    setScores({ player: 0, bot: 0 });
-    setBusy(false);
-    setSurrendered(false);
-    setOppSurrendered(false);
-    setConfirmSurrender(false);
-    memoryRef.current.clear();
-  }, [pairs, isOnline, online.seed]);
+  const getNextSlot = useCallback(
+    (curr: number): number => {
+      if (!isOnline) return curr === 0 ? 1 : 0;
+      const slots = activePlayers.map((p) => p.slot).sort((a, b) => a - b);
+      if (slots.length < 2) return curr;
+      const pos = slots.indexOf(curr);
+      return slots[(pos + 1) % slots.length];
+    },
+    [isOnline, activePlayers]
+  );
+
+  const reset = useCallback(
+    (nextSeed?: number, nextTurn?: number) => {
+      const s = isOnline ? (nextSeed ?? online.seed) : 0;
+      setSeedBase(s);
+      setCards(createDeck(pairs, isOnline ? s : undefined));
+      setFirst(null);
+      setSecond(null);
+      setTurnSlot(typeof nextTurn === "number" ? nextTurn : 0);
+      setScoresBySlot({});
+      setBusy(false);
+      setSurrendered(false);
+      setOppSurrendered(false);
+      setConfirmSurrender(false);
+      memoryRef.current.clear();
+    },
+    [pairs, isOnline, online.seed]
+  );
+
+  // Sync deck when seed or player count arrives from server before first move.
+  useEffect(() => {
+    if (!isOnline) return;
+    const noMatches = cards.every((c) => c.matchedBySlot === null);
+    if (noMatches && first === null && second === null && (online.seed !== seedBase || cards.length !== pairs * 2)) {
+      setSeedBase(online.seed);
+      setCards(createDeck(pairs, online.seed));
+      setTurnSlot(online.turnIndex);
+    }
+  }, [isOnline, online.seed, online.turnIndex, seedBase, pairs, cards, first, second]);
 
   const resolvePair = useCallback(
-    (a: number, b: number, actor: "player" | "bot") => {
+    (a: number, b: number, actorSlot: number) => {
       const ca = cards[a];
       const cb = cards[b];
       if (!ca || !cb) return;
@@ -98,39 +227,39 @@ export function MemoryMatchGame({
         window.setTimeout(() => {
           setCards((prev) =>
             prev.map((c) =>
-              c.index === a || c.index === b ? { ...c, matchedBy: actor } : c
+              c.index === a || c.index === b ? { ...c, matchedBySlot: actorSlot } : c
             )
           );
-          setScores((prev) => ({
+          setScoresBySlot((prev) => ({
             ...prev,
-            [actor]: prev[actor] + 1,
+            [actorSlot]: (prev[actorSlot] || 0) + 1,
           }));
           setFirst(null);
           setSecond(null);
           setBusy(false);
-        }, 550);
+        }, 520);
       } else {
         window.setTimeout(() => {
           setFirst(null);
           setSecond(null);
-          setTurn(actor === "player" ? "bot" : "player");
+          setTurnSlot(getNextSlot(actorSlot));
           setBusy(false);
-        }, 950);
+        }, 900);
       }
     },
-    [cards]
+    [cards, getNextSlot]
   );
 
-  const cardsRef = useRef(cards);
-  cardsRef.current = cards;
   const resolvePairRef = useRef(resolvePair);
   resolvePairRef.current = resolvePair;
-  const firstRef = useRef(first);
-  firstRef.current = first;
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
+
+  const isMyTurn = !online.isSpectator && turnSlot === mySlot;
 
   const handlePlayerFlip = (idx: number) => {
-    if (finished || busy || turn !== "player") return;
-    if (cards[idx].matchedBy !== null || idx === first || idx === second) return;
+    if (finished || busy || !isMyTurn) return;
+    if (cards[idx].matchedBySlot !== null || idx === first || idx === second) return;
     if (first === null) {
       setFirst(idx);
       memoryRef.current.set(idx, cards[idx].value);
@@ -140,51 +269,51 @@ export function MemoryMatchGame({
       setBusy(true);
       if (isOnline) {
         const isMatch = cards[first].value === cards[idx].value;
-        const nextSlot: 0 | 1 = isMatch ? online.mySlot : online.mySlot === 0 ? 1 : 0;
-        online.sendMove("flip2", { a: first, b: idx }, { nextTurn: nextSlot });
+        const nextTurn = isMatch ? mySlot : getNextSlot(mySlot);
+        online.sendMove("flip2", { a: first, b: idx }, { nextTurn });
       }
-      resolvePair(first, idx, "player");
+      resolvePair(first, idx, mySlot);
     }
   };
 
   useEffect(() => {
     if (!isOnline) return;
-    return online.subscribe((pkt) => {
+    return onlineRef.current.subscribe((pkt) => {
       if (pkt.type === "rematch_start") {
-        reset(pkt.seed);
-        setTurn(pkt.turn === online.mySlot ? "player" : "bot");
+        reset(pkt.seed, pkt.turn);
         return;
       }
       if (pkt.type === "event" && pkt.event.kind === "flip1") {
+        if (!pkt.isReplay && pkt.event.fromSlot === onlineRef.current.myIndex) return;
         const d = pkt.event.payload as { idx?: number } | null;
-        if (typeof d?.idx === "number") {
-          setFirst(d.idx);
-        }
+        if (typeof d?.idx === "number") setFirst(d.idx);
         return;
       }
       if (pkt.type === "event" && pkt.event.kind === "flip2") {
+        if (!pkt.isReplay && pkt.event.fromSlot === onlineRef.current.myIndex) return;
         const d = pkt.event.payload as { a?: number; b?: number } | null;
         if (typeof d?.a === "number" && typeof d?.b === "number") {
           setFirst(d.a);
           setSecond(d.b);
           setBusy(true);
-          resolvePairRef.current(d.a, d.b, "bot");
+          resolvePairRef.current(d.a, d.b, pkt.event.fromSlot);
         }
       }
     });
-  }, [isOnline, online, reset]);
+  }, [isOnline, reset]);
 
   useEffect(() => {
     if (!isOnline || online.status !== "finished" || finished) return;
     if (online.winReason === "forfeit") {
-      if (online.winnerSlot === online.mySlot) setOppSurrendered(true);
+      if (online.winnerSlot === mySlot) setOppSurrendered(true);
       else setSurrendered(true);
     }
-  }, [isOnline, online.status, online.winnerSlot, online.winReason, online.mySlot, finished]);
+  }, [isOnline, online.status, online.winnerSlot, online.winReason, mySlot, finished]);
 
+  // Bot turn (offline only)
   useEffect(() => {
-    if (isOnline || finished || turn !== "bot" || busy) return;
-    const open = cards.filter((c) => c.matchedBy === null);
+    if (isOnline || finished || turnSlot !== 1 || busy) return;
+    const open = cards.filter((c) => c.matchedBySlot === null);
     if (open.length < 2) return;
 
     const timer = window.setTimeout(() => {
@@ -225,30 +354,49 @@ export function MemoryMatchGame({
       setFirst(pickA);
       window.setTimeout(() => {
         setSecond(pickB!);
-        resolvePair(pickA!, pickB!, "bot");
+        resolvePair(pickA!, pickB!, 1);
       }, 600);
-    }, 700);
+    }, 680);
 
     return () => window.clearTimeout(timer);
-  }, [isOnline, finished, turn, busy, cards, recallChance, resolvePair]);
+  }, [isOnline, finished, turnSlot, busy, cards, recallChance, resolvePair]);
 
-  const winner = oppSurrendered
-    ? "player"
+  const myScore = scoresBySlot[mySlot] || 0;
+  const oppScore = isOnline
+    ? activePlayers
+        .filter((p) => p.slot !== mySlot)
+        .reduce((max, p) => Math.max(max, scoresBySlot[p.slot] || 0), 0)
+    : scoresBySlot[1] || 0;
+
+  const currentActorName = isOnline
+    ? activePlayers.find((p) => p.slot === turnSlot)?.name || "لاعب"
+    : botName;
+  const oppLeader = isOnline
+    ? [...activePlayers]
+        .filter((p) => p.slot !== mySlot)
+        .sort((a, b) => (scoresBySlot[b.slot] || 0) - (scoresBySlot[a.slot] || 0))[0]
+    : null;
+  const oppName = oppLeader?.name || botName;
+  const oppAvatar = oppLeader?.photoUrl || botAvatar;
+  const oppFrameId = oppLeader?.frameId || null;
+
+  const outcome: "win" | "loss" | "draw" = oppSurrendered
+    ? "win"
     : surrendered
-      ? "bot"
-      : scores.player > scores.bot
-        ? "player"
-        : scores.bot > scores.player
-          ? "bot"
+      ? "loss"
+      : myScore > oppScore
+        ? "win"
+        : myScore < oppScore
+          ? "loss"
           : "draw";
 
   return (
     <div
-      className="loki-wood-bg dark relative flex h-dvh flex-col items-center justify-center overflow-hidden px-4 text-[#f6ead7]"
+      className="loki-wood-bg dark relative flex h-dvh flex-col items-center justify-center overflow-hidden px-3 text-[#f6ead7]"
       dir="rtl"
     >
       <div
-        className={`absolute left-1/2 top-3 z-20 w-[calc(100%-1.5rem)] max-w-[410px] -translate-x-1/2 space-y-2 transition-all duration-500 ${
+        className={`absolute left-1/2 top-3 z-20 w-[calc(100%-1.5rem)] max-w-[430px] -translate-x-1/2 space-y-2 transition-all duration-500 ${
           finished ? "pointer-events-none -translate-y-4 opacity-0" : "opacity-100"
         }`}
       >
@@ -261,54 +409,94 @@ export function MemoryMatchGame({
             <Flag className="h-3.5 w-3.5 text-[#d7ab71]" />
             <span>استسلام</span>
           </button>
-          <span className="rounded-full border border-[#c99c62]/40 bg-[#2f1e12]/90 px-3 py-1 text-[11px] font-extrabold text-[#f2d4a3]">
-            {difficulty}
+          <span className="rounded-full border border-[#c99c62]/40 bg-[#2f1e12]/90 px-3 py-1 text-[11px] font-extrabold text-[#f2d4a3] tabular-nums">
+            {isOnline ? `${playerCount} لاعبين · ${pairs * 2} بطاقة` : difficulty}
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <div
-            className={`relative flex min-w-0 items-center justify-between gap-1.5 overflow-hidden rounded-xl border px-2 py-1.5 transition ${
-              turn === "player" && !finished
-                ? "border-[#d7ab71] bg-[#4b311d]/90 shadow-lg shadow-black/40"
-                : "border-[#6b472b]/65 bg-[#2f1e12]/90"
-            }`}
-          >
-            {customBanner && (
-              <>
-                <img
-                  src={customBanner}
-                  alt=""
-                  className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
-                />
-                <div className="pointer-events-none absolute inset-0 bg-[#1a0f08]/58" aria-hidden="true" />
-              </>
-            )}
-            <div className="relative z-10 flex min-w-0 items-center gap-1.5">
-              <PlayerAvatar name={playerName} photoUrl={playerAvatar} frameId={playerFrameId} size="xs" />
-              <span className="truncate text-[11px] font-extrabold drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{playerName || "انت"}</span>
-            </div>
-            <span className="relative z-10 shrink-0 text-sm font-black text-[#f2cb8b] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{scores.player}</span>
-          </div>
+        <div
+          className={`grid gap-1.5 ${
+            playerCount >= 4 ? "grid-cols-2" : playerCount === 3 ? "grid-cols-3" : "grid-cols-2"
+          }`}
+        >
+          {isOnline ? (
+            activePlayers.map((p) => {
+              const palette = SLOT_COLORS[p.slot % SLOT_COLORS.length];
+              const isActive = turnSlot === p.slot && !finished;
+              return (
+                <div
+                  key={p.slot}
+                  style={{
+                    borderColor: isActive ? palette.border : "rgba(107,71,43,0.65)",
+                    backgroundColor: isActive ? palette.bg : "rgba(47,30,18,0.9)",
+                  }}
+                  className="flex min-w-0 items-center justify-between gap-1.5 rounded-xl border px-2 py-1.5 transition"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <PlayerAvatar
+                      name={p.name}
+                      photoUrl={p.photoUrl}
+                      frameId={p.frameId}
+                      size="xs"
+                      className="!h-6 !w-6"
+                    />
+                    <span className="truncate text-[10px] font-extrabold">{p.name}</span>
+                  </div>
+                  <span
+                    className="shrink-0 text-sm font-black tabular-nums"
+                    style={{ color: palette.text }}
+                  >
+                    {scoresBySlot[p.slot] || 0}
+                  </span>
+                </div>
+              );
+            })
+          ) : (
+            <>
+              <div
+                className={`relative flex min-w-0 items-center justify-between gap-1.5 overflow-hidden rounded-xl border px-2 py-1.5 transition ${
+                  turnSlot === 0 && !finished
+                    ? "border-[#d7ab71] bg-[#4b311d]/90"
+                    : "border-[#6b472b]/65 bg-[#2f1e12]/90"
+                }`}
+              >
+                {customBanner && (
+                  <>
+                    <img
+                      src={customBanner}
+                      alt=""
+                      className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
+                    />
+                    <div className="pointer-events-none absolute inset-0 bg-[#1a0f08]/58" aria-hidden="true" />
+                  </>
+                )}
+                <div className="relative z-10 flex min-w-0 items-center gap-1.5">
+                  <PlayerAvatar name={playerName} photoUrl={playerAvatar} frameId={playerFrameId} size="xs" />
+                  <span className="truncate text-[11px] font-extrabold">{playerName || "انت"}</span>
+                </div>
+                <span className="relative z-10 shrink-0 text-sm font-black text-[#f2cb8b] tabular-nums">{scoresBySlot[0] || 0}</span>
+              </div>
 
-          <div
-            className={`flex min-w-0 items-center justify-between gap-1.5 rounded-xl border px-2 py-1.5 transition ${
-              turn === "bot" && !finished
-                ? "border-[#d4503f] bg-[#462119]/90 shadow-lg shadow-black/40"
-                : "border-[#6b472b]/65 bg-[#2f1e12]/90"
-            }`}
-          >
-            <div className="flex min-w-0 items-center gap-1.5">
-              <PlayerAvatar name={oppName} photoUrl={oppAvatar} frameId={oppFrameId} isBot={!isOnline} size="xs" />
-              <span className="truncate text-[11px] font-extrabold">{oppName}</span>
-            </div>
-            <span className="shrink-0 text-sm font-black text-[#eb7f70] tabular-nums">{scores.bot}</span>
-          </div>
+              <div
+                className={`flex min-w-0 items-center justify-between gap-1.5 rounded-xl border px-2 py-1.5 transition ${
+                  turnSlot === 1 && !finished
+                    ? "border-[#d4503f] bg-[#462119]/90"
+                    : "border-[#6b472b]/65 bg-[#2f1e12]/90"
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <PlayerAvatar name={botName} photoUrl={botAvatar} isBot size="xs" />
+                  <span className="truncate text-[11px] font-extrabold">{botName}</span>
+                </div>
+                <span className="shrink-0 text-sm font-black text-[#eb7f70] tabular-nums">{scoresBySlot[1] || 0}</span>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
       <div
-        className="relative z-10 w-full max-w-md space-y-2.5 origin-center transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        className="relative z-10 mt-10 w-full max-w-md space-y-2.5 origin-center transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
         style={{
           transform: finished ? "translateY(-22vh) scale(0.58)" : "translateY(0) scale(1)",
         }}
@@ -318,35 +506,44 @@ export function MemoryMatchGame({
             finished ? "opacity-0" : "opacity-100"
           }`}
         >
-          {turn === "player" ? "دورك — اختر بطاقتين متطابقتين" : `${oppName} يختار...`}
+          {isMyTurn ? "دورك — اختر بطاقتين متطابقتين" : `${currentActorName} يختار...`}
         </p>
 
         <div
-          className="loki-wood-board-frame grid gap-2 rounded-[28px] p-3"
+          className="loki-wood-board-frame grid gap-1.5 rounded-[26px] p-2.5"
           style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
         >
           {cards.map((card) => {
             const revealed =
-              card.matchedBy !== null || card.index === first || card.index === second;
+              card.matchedBySlot !== null || card.index === first || card.index === second;
+            const ownerPalette =
+              card.matchedBySlot !== null
+                ? SLOT_COLORS[card.matchedBySlot % SLOT_COLORS.length]
+                : null;
             return (
               <button
                 key={card.index}
                 type="button"
-                disabled={revealed || busy || turn !== "player"}
+                disabled={revealed || busy || !isMyTurn}
                 onClick={() => handlePlayerFlip(card.index)}
-                className={`flex aspect-square cursor-pointer flex-col items-center justify-center rounded-2xl border text-2xl font-black transition active:scale-90 ${
-                  card.matchedBy === "player"
-                    ? "border-[#d7ab71] bg-[#d7ab71]/25 shadow-inner"
-                    : card.matchedBy === "bot"
-                      ? "border-[#d4503f] bg-[#c73c2e]/25 shadow-inner"
-                      : revealed
-                        ? "border-[#e5be79]/65 bg-[#5b3b23]"
-                        : "border-[#6b472b]/80 bg-[#3a2517] hover:bg-[#4b311d] shadow-[inset_0_1px_0_rgba(255,228,192,0.12)]"
+                style={
+                  ownerPalette
+                    ? { borderColor: ownerPalette.border, backgroundColor: ownerPalette.bg }
+                    : undefined
+                }
+                className={`flex aspect-square cursor-pointer items-center justify-center rounded-xl border transition active:scale-90 ${
+                  ownerPalette
+                    ? "shadow-inner"
+                    : revealed
+                      ? "border-[#e5be79]/75 bg-[#5b3b23]"
+                      : "border-[#6b472b]/80 bg-[#3a2517] hover:bg-[#4b311d] shadow-[inset_0_1px_0_rgba(255,228,192,0.12)]"
                 }`}
               >
-                <span className={!revealed ? "text-[#d7ab71]/85" : ""}>
-                  {revealed ? card.value : "❔"}
-                </span>
+                {revealed ? (
+                  <ShapeGlyph id={card.value} color={card.color} />
+                ) : (
+                  <span className="h-3.5 w-3.5 rotate-45 rounded-[3px] border border-[#d7ab71]/55 bg-[#d7ab71]/20" />
+                )}
               </button>
             );
           })}
@@ -377,19 +574,19 @@ export function MemoryMatchGame({
       {finished && (
         <GameEndScreen
           hasLiveShrunkBoard
-          outcome={winner === "draw" ? "draw" : winner === "player" ? "win" : "loss"}
+          outcome={outcome}
           reason={
             oppSurrendered
               ? `استسلم ${oppName}!`
               : surrendered
                 ? "اخترت الاستسلام"
-                : winner === "player"
+                : outcome === "win"
                   ? `ذاكرتك حادة وتفوقت على ${oppName}`
-                  : winner === "draw"
+                  : outcome === "draw"
                     ? "تساوى عدد الأزواج"
                     : `تفوق ${oppName} في عدد الأزواج`
           }
-          scoreText={`${scores.player} - ${scores.bot}`}
+          scoreText={`${myScore} - ${oppScore}`}
           playerName={playerName || "انت"}
           playerAvatar={playerAvatar}
           playerFrameId={playerFrameId}

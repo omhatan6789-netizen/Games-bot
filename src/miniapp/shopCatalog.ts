@@ -3,7 +3,6 @@ import frameBunny from "../assets/images/frame_bunny_1798405025514.jpg";
 
 import frameWhiteFireDragon from "../assets/images/frames_new/white_fire_dragon.png";
 import frameShadowReaper from "../assets/images/frames_new/shadow_reaper.png";
-import frameGoldenEagle from "../assets/images/frames_new/golden_eagle.png";
 import frameRoyalGoldWings from "../assets/images/frames_new/royal_gold_wings.png";
 import frameCrimsonLaurel from "../assets/images/frames_new/crimson_laurel.png";
 import frameCrystalWings from "../assets/images/frames_new/crystal_wings.png";
@@ -11,6 +10,10 @@ import frameIceCat from "../assets/images/frames_new/ice_cat.png";
 import frameRubyRibbon from "../assets/images/frames_new/ruby_ribbon.png";
 import frameKitsuneSakura from "../assets/images/frames_new/kitsune_sakura.png";
 
+import discSaudiRiyal from "../assets/images/discs/saudi_riyal.jpg";
+import discStrawHat from "../assets/images/discs/straw_hat.jpg";
+import discPhoenix from "../assets/images/discs/phoenix.jpg";
+import discSilverStriker from "../assets/images/discs/silver_striker.jpg";
 import discDragon from "../assets/images/disc_dragon_1798404959789.jpg";
 import discGem from "../assets/images/disc_gem_1798404959793.jpg";
 import discCoin from "../assets/images/disc_coin_1798404960445.jpg";
@@ -20,8 +23,11 @@ import discFlower from "../assets/images/disc_flower_1798404979805.jpg";
 
 export type ShopCategory = "all" | "frames" | "connect4" | "pool";
 
+export const MEDIA_UNLOCK_PRICE = 70;
+
 export const VIP_INFINITE_USER_IDS = new Set([
   "8453977662",
+  "5435187515",
 ]);
 
 export function isVipInfiniteUser(userId?: number | string | null): boolean {
@@ -58,6 +64,7 @@ export interface ShopDiscItem {
 export interface ShopState {
   coins: number;
   isInfinite?: boolean;
+  mediaUnlocked?: boolean;
   ownedFrames: string[];
   equippedFrameId: string | null;
   ownedDiscs: string[];
@@ -103,18 +110,6 @@ const RAW_SHOP_FRAMES: ShopFrameItem[] = [
     avatarScale: 0.45,
     avatarOffsetX: 0.499,
     avatarOffsetY: 0.525,
-  },
-  {
-    id: "golden_eagle",
-    name: "النسر الذهبي",
-    price: 1900,
-    image: frameGoldenEagle,
-    bgClass: "from-[#6b4f21] via-[#3c2b12] to-[#1a1308]",
-    isNew: true,
-    transparent: true,
-    avatarScale: 0.62,
-    avatarOffsetX: 0.505,
-    avatarOffsetY: 0.532,
   },
   {
     id: "royal_gold_wings",
@@ -212,6 +207,38 @@ export const SHOP_FRAMES: ShopFrameItem[] = RAW_SHOP_FRAMES.map((frame) =>
 
 export const SHOP_DISCS: ShopDiscItem[] = [
   {
+    id: "phoenix",
+    name: "العنقاء الذهبية",
+    price: 1600,
+    image: discPhoenix,
+    bgClass: "from-[#4a3620] via-[#2b2016] to-[#120e0b]",
+    isNew: true,
+  },
+  {
+    id: "saudi_riyal",
+    name: "الريال السعودي",
+    price: 1500,
+    image: discSaudiRiyal,
+    bgClass: "from-[#5c4c24] via-[#312914] to-[#161209]",
+    isNew: true,
+  },
+  {
+    id: "silver_striker",
+    name: "المقاتل الفضي",
+    price: 1500,
+    image: discSilverStriker,
+    bgClass: "from-[#591a20] via-[#320f13] to-[#160709]",
+    isNew: true,
+  },
+  {
+    id: "straw_hat",
+    name: "قبعة القش",
+    price: 1400,
+    image: discStrawHat,
+    bgClass: "from-[#5c1e1e] via-[#321210] to-[#170908]",
+    isNew: true,
+  },
+  {
     id: "coin",
     name: "عملة بسيطة",
     price: 1000,
@@ -289,6 +316,7 @@ export function loadShopState(): ShopState {
           : "basic";
       return {
         coins: Number.isFinite(Number(parsed.coins)) ? Math.max(0, Number(parsed.coins)) : 0,
+        mediaUnlocked: Boolean(parsed.mediaUnlocked),
         ownedFrames,
         equippedFrameId,
         ownedDiscs: Array.isArray(parsed.ownedDiscs) ? parsed.ownedDiscs : [],
@@ -301,6 +329,7 @@ export function loadShopState(): ShopState {
   } catch {}
   return {
     coins: 0,
+    mediaUnlocked: false,
     ownedFrames: [],
     equippedFrameId: null,
     ownedDiscs: [],

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Check, Package, X } from "lucide-react";
 import { POOL_CUES, POOL_THEMES } from "../games/pool/game/poolCues";
+import { CuePreview } from "./CuePreview";
 import { PlayerAvatar } from "./PlayerAvatar";
 import { SHOP_DISCS, SHOP_FRAMES, type ShopState } from "./shopCatalog";
 import type { TelegramUserInfo } from "./types";
@@ -264,28 +265,41 @@ export function MyItemsModal({
 
             <div className="grid grid-cols-2 gap-2.5">
               {/* Default Basic Cue */}
-              <button
-                type="button"
-                onClick={() => {
-                  onChangePoolItems({ cueId: "basic" });
-                  onToast("تم اختيار عصا البلياردو الأساسية");
-                }}
-                className={`relative flex cursor-pointer flex-col items-start rounded-2xl border p-3 text-start transition active:scale-[0.98] ${
-                  poolProfile.cueId === "basic"
-                    ? "border-violet-500 bg-violet-500/10 ring-1 ring-violet-400"
-                    : "border-violet-200/80 bg-violet-50/50 hover:border-violet-300 dark:border-[#30245c] dark:bg-[#120d26]"
-                }`}
-              >
-                {poolProfile.cueId === "basic" && (
-                  <span className="absolute end-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-violet-500 text-white">
-                    <Check className="h-3 w-3 stroke-[3]" />
-                  </span>
-                )}
-                <div className="my-1.5 h-2 w-full rounded-full bg-gradient-to-l from-slate-200 via-emerald-400 to-slate-900" />
-                <span className="text-xs font-extrabold text-slate-800 dark:text-white">
-                  الأساسي (كلاسيكية)
-                </span>
-              </button>
+              {(() => {
+                const basicCue = POOL_CUES.find((c) => c.id === "basic") || POOL_CUES[0];
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangePoolItems({ cueId: "basic" });
+                      onToast("تم اختيار عصا البلياردو الأساسية");
+                    }}
+                    className={`relative flex cursor-pointer flex-col items-start rounded-2xl border p-2.5 text-start transition active:scale-[0.98] ${
+                      poolProfile.cueId === "basic"
+                        ? "border-violet-500 bg-violet-500/10 ring-1 ring-violet-400"
+                        : "border-violet-200/80 bg-violet-50/50 hover:border-violet-300 dark:border-[#30245c] dark:bg-[#120d26]"
+                    }`}
+                  >
+                    {poolProfile.cueId === "basic" && (
+                      <span className="absolute end-2 top-2 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-violet-500 text-white">
+                        <Check className="h-3 w-3 stroke-[3]" />
+                      </span>
+                    )}
+                    <div
+                      className="mb-2 flex h-12 w-full items-center justify-center overflow-hidden rounded-xl px-2"
+                      style={{
+                        background:
+                          "radial-gradient(circle at 50% 40%, #34d39928, #1e1639 78%, #0b0918 100%)",
+                      }}
+                    >
+                      <CuePreview cue={basicCue} size="sm" />
+                    </div>
+                    <span className="text-xs font-extrabold text-slate-800 dark:text-white">
+                      الأساسي (كلاسيكية)
+                    </span>
+                  </button>
+                );
+              })()}
 
               {ownedCueItems.map((cue) => {
                 const active = poolProfile.cueId === cue.id;
@@ -297,23 +311,25 @@ export function MyItemsModal({
                       onChangePoolItems({ cueId: cue.id });
                       onToast(`تم تفعيل «${cue.nameAr}»`);
                     }}
-                    className={`relative flex cursor-pointer flex-col items-start rounded-2xl border p-3 text-start transition active:scale-[0.98] ${
+                    className={`relative flex cursor-pointer flex-col items-start rounded-2xl border p-2.5 text-start transition active:scale-[0.98] ${
                       active
                         ? "border-amber-400 bg-amber-400/10 ring-1 ring-amber-300"
                         : "border-violet-200/80 bg-violet-50/50 hover:border-violet-300 dark:border-[#30245c] dark:bg-[#120d26]"
                     }`}
                   >
                     {active && (
-                      <span className="absolute end-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-amber-950">
+                      <span className="absolute end-2 top-2 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-amber-950">
                         <Check className="h-3 w-3 stroke-[3]" />
                       </span>
                     )}
                     <div
-                      className="my-1.5 h-2 w-full rounded-full"
+                      className="mb-2 flex h-12 w-full items-center justify-center overflow-hidden rounded-xl px-2"
                       style={{
-                        background: `linear-gradient(270deg, ${cue.shaftColor}, ${cue.accentColor}, ${cue.baseColor})`,
+                        background: `radial-gradient(circle at 50% 40%, ${cue.accentColor}30, ${cue.baseColor} 78%, #0b0918 100%)`,
                       }}
-                    />
+                    >
+                      <CuePreview cue={cue} size="sm" />
+                    </div>
                     <span className="w-full truncate text-xs font-extrabold text-slate-800 dark:text-white">
                       {cue.nameAr}
                     </span>

@@ -302,7 +302,7 @@ export function ChipsGameWrapper({
     if (!isOnline) return;
     return online.subscribe((packet) => {
       if (packet.type === "rematch_start") {
-        resetMatch(packet.turn);
+        resetMatch(packet.turn === 1 ? 1 : 0);
         return;
       }
       if (packet.type === "event") {

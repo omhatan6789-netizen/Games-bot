@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { WebSocketServer } from "ws";
-import { getMatchRoom } from "./inline-games.js";
+import { getMatchRoom, markMatchRoomStatus, ROOM_WAIT_TIMEOUT_MS } from "./inline-games.js";
 
 const VALID_ROOM_ID = /^[a-f0-9]{6,32}$/i;
 const VALID_GAME_IDS = new Set([
@@ -19,16 +19,24 @@ const VALID_GAME_IDS = new Set([
   "numberguess",
 ]);
 
+const GAME_DEFAULT_MAX_PLAYERS = {
+  wordguess: 8,
+  gravity: 4,
+  dots: 4,
+  memory: 4,
+};
+
 const HEARTBEAT_INTERVAL_MS = 25000;
 const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
 const ROOM_IDLE_TTL_MS = 30 * 60 * 1000;
 const FINISHED_ROOM_TTL_MS = 10 * 60 * 1000;
-const MAX_EVENTS_PER_ROOM = 500;
+const MAX_EVENTS_PER_ROOM = 800;
+const MAX_CHAT_HISTORY = 80;
 const MAX_PAYLOAD_BYTES = 256 * 1024;
 
 /** @type {Map<string, any>} */
 const rooms = new Map();
-/** @type {WeakMap<any, { roomId: string | null; slot: 0 | 1 | null; alive: boolean }>} */
+/** @type {WeakMap<any, { roomId: string | null; slot: number | null; role: "player" | "spectator" | null; alive: boolean }>} */
 const socketMeta = new WeakMap();
 
 function verifyTelegramInitData(initData) {
@@ -66,15 +74,18 @@ function sanitizeString(val, maxLen = 64, fallback = "") {
   return val.trim().slice(0, maxLen) || fallback;
 }
 
+function sanitizePrivacy(val) {
+  return val === "none" ? "none" : "everyone";
+}
+
 function sanitizeUrl(val) {
   if (typeof val !== "string") return null;
   const s = val.trim();
   if (!s) return null;
-  // Allow HTTPS/HTTP URLs, local asset paths, or small custom avatar data URLs.
   if (s.startsWith("https://") || s.startsWith("http://") || s.startsWith("/")) {
     return s.slice(0, 512);
   }
-  if (s.startsWith("data:image/") && s.length <= 180000) {
+  if ((s.startsWith("data:image/") || s.startsWith("data:video/")) && s.length <= 220000) {
     return s;
   }
   return null;
@@ -98,63 +109,108 @@ function serializePlayer(player) {
     discId: player.discId,
     cueId: player.cueId,
     themeId: player.themeId,
+    team: player.team ?? null,
+    chatPrivacy: player.chatPrivacy || "everyone",
     connected: Boolean(player.connected),
     rematchReady: Boolean(player.rematchReady),
   };
 }
 
-function buildStatePayload(room, yourSlot, includeEvents = false) {
+function activePlayerCount(room) {
+  return room.players.filter(Boolean).length;
+}
+
+function getNextActiveSlot(room, currentSlot) {
+  const max = room.maxPlayers;
+  for (let offset = 1; offset <= max; offset += 1) {
+    const candidate = (currentSlot + offset) % max;
+    if (room.players[candidate]) return candidate;
+  }
+  return currentSlot;
+}
+
+function buildStatePayload(room, yourSlot, role = "player", includeEvents = false) {
   const payload = {
     type: "match:state",
     roomId: room.roomId,
     gameId: room.gameId,
+    mode: room.mode,
+    maxPlayers: room.maxPlayers,
     status: room.status,
+    role,
     yourSlot,
-    players: [serializePlayer(room.players[0]), serializePlayer(room.players[1])],
+    players: room.players.map((p) => serializePlayer(p)),
+    spectatorCount: room.spectators.length,
     turn: room.turn,
     seed: room.seed,
     seq: room.seq,
     winnerSlot: room.winnerSlot,
     winReason: room.winReason,
     state: room.state,
+    expiresAt: room.expiresAt,
     serverNow: Date.now(),
   };
   if (includeEvents) {
     payload.events = room.events;
+    payload.chatHistory = room.chatHistory.slice(-40);
   }
   return payload;
 }
 
 function broadcastRoomState(room, includeEvents = false) {
-  for (const slot of [0, 1]) {
-    const p = room.players[slot];
+  for (let s = 0; s < room.players.length; s += 1) {
+    const p = room.players[s];
     if (p?.ws) {
-      safeSend(p.ws, buildStatePayload(room, slot, includeEvents));
+      safeSend(p.ws, buildStatePayload(room, s, "player", includeEvents));
+    }
+  }
+  for (const spec of room.spectators) {
+    if (spec.ws) {
+      safeSend(spec.ws, buildStatePayload(room, 0, "spectator", includeEvents));
     }
   }
 }
 
-function getOrCreateRoom(roomId, gameId) {
+function broadcastToSpectators(room, payload) {
+  for (const spec of room.spectators) {
+    if (spec.ws) safeSend(spec.ws, payload);
+  }
+}
+
+function getOrCreateRoom(roomId, gameId, maxPlayers = 2, mode = "1vs1") {
   const key = roomId.toLowerCase();
   let room = rooms.get(key);
   if (!room) {
+    const resolvedMax = Math.max(
+      2,
+      Math.min(8, Number(maxPlayers || GAME_DEFAULT_MAX_PLAYERS[gameId] || 2))
+    );
+    const resolvedMode =
+      mode === "2vs2" ? "2vs2" : resolvedMax > 2 ? "ffa" : "1vs1";
+    const now = Date.now();
     room = {
       roomId: key,
       gameId,
+      mode: resolvedMode,
+      maxPlayers: resolvedMax,
       status: "waiting",
-      players: [null, null],
+      players: Array.from({ length: resolvedMax }, () => null),
+      spectators: [],
       metaCreatorId: null,
       metaOpponentId: null,
+      metaParticipants: [],
       seed: generateSeed(),
       turn: 0,
       starterSlot: 0,
       seq: 0,
       events: [],
+      chatHistory: [],
       state: null,
       winnerSlot: null,
       winReason: null,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      createdAt: now,
+      expiresAt: now + ROOM_WAIT_TIMEOUT_MS,
+      updatedAt: now,
     };
     rooms.set(key, room);
   }
@@ -165,19 +221,29 @@ function leaveCurrentRoom(ws, markDisconnected = true) {
   const meta = socketMeta.get(ws);
   if (!meta || !meta.roomId) return;
   const room = rooms.get(meta.roomId);
-  if (room && meta.slot !== null) {
-    const player = room.players[meta.slot];
-    if (player && player.ws === ws) {
-      player.ws = null;
-      if (markDisconnected) {
-        player.connected = false;
+  if (room) {
+    if (meta.role === "spectator") {
+      const idx = room.spectators.findIndex((s) => s.ws === ws);
+      if (idx !== -1) {
+        room.spectators.splice(idx, 1);
+        room.updatedAt = Date.now();
+        broadcastRoomState(room, false);
       }
-      room.updatedAt = Date.now();
-      broadcastRoomState(room, false);
+    } else if (meta.slot !== null) {
+      const player = room.players[meta.slot];
+      if (player && player.ws === ws) {
+        player.ws = null;
+        if (markDisconnected) {
+          player.connected = false;
+        }
+        room.updatedAt = Date.now();
+        broadcastRoomState(room, false);
+      }
     }
   }
   meta.roomId = null;
   meta.slot = null;
+  meta.role = null;
 }
 
 async function handleJoin(ws, msg) {
@@ -191,7 +257,8 @@ async function handleJoin(ws, msg) {
   const verifiedUser = verifyTelegramInitData(msg.initData);
   const playerId = verifiedUser?.id
     ? `tg:${verifiedUser.id}`
-    : sanitizeString(String(msg.playerId || ""), 64) || `anon:${crypto.randomBytes(6).toString("hex")}`;
+    : sanitizeString(String(msg.playerId || ""), 64) ||
+      `anon:${crypto.randomBytes(6).toString("hex")}`;
   const numericTgId = verifiedUser?.id ? Number(verifiedUser.id) : 0;
 
   const fallbackName = verifiedUser
@@ -204,48 +271,114 @@ async function handleJoin(ws, msg) {
   const discId = sanitizeString(msg.discId, 48) || null;
   const cueId = sanitizeString(msg.cueId, 48) || "basic";
   const themeId = sanitizeString(msg.themeId, 48) || "classic_blue";
+  const chatPrivacy = sanitizePrivacy(msg.chatPrivacy);
 
   leaveCurrentRoom(ws, true);
 
-  const room = getOrCreateRoom(rawRoomId, gameId);
+  // Hydrate room metadata from DB before creating in memory.
+  const dbRoom = await getMatchRoom(rawRoomId).catch(() => null);
+  if (dbRoom && (dbRoom.status === "expired" || dbRoom.status === "cancelled")) {
+    safeSend(ws, {
+      type: "match:error",
+      error:
+        dbRoom.status === "expired"
+          ? "انتهت مهلة هذه الغرفة (5 دقائق)."
+          : "تم إلغاء هذه المباراة.",
+    });
+    return;
+  }
+
+  const requestedMax = Number(dbRoom?.maxPlayers || msg.maxPlayers || GAME_DEFAULT_MAX_PLAYERS[gameId] || 2);
+  const requestedMode = dbRoom?.mode || (requestedMax > 2 ? (gameId === "pool" ? "2vs2" : "ffa") : "1vs1");
+  const room = getOrCreateRoom(rawRoomId, gameId, requestedMax, requestedMode);
+
   if (room.gameId !== gameId) {
     safeSend(ws, { type: "match:error", error: "الغرفة مخصصة للعبة أخرى." });
     return;
   }
 
-  // Hydrate creator/opponent IDs from inline match record when available.
-  if (room.metaCreatorId === null && room.metaOpponentId === null) {
-    const dbRoom = await getMatchRoom(rawRoomId).catch(() => null);
-    if (dbRoom) {
+  if (dbRoom) {
+    if (room.metaCreatorId === null) {
       room.metaCreatorId = dbRoom.creatorId ? `tg:${dbRoom.creatorId}` : null;
       room.metaOpponentId = dbRoom.opponentId ? `tg:${dbRoom.opponentId}` : null;
+      room.metaParticipants = Array.isArray(dbRoom.participants) ? dbRoom.participants : [];
+    }
+    if (dbRoom.expiresAt && room.status === "waiting") {
+      room.expiresAt = Math.min(room.expiresAt, Number(dbRoom.expiresAt));
     }
   }
 
-  let slot = -1;
-  // 1. Reclaim existing slot by matching playerId.
-  if (room.players[0]?.id === playerId) slot = 0;
-  else if (room.players[1]?.id === playerId) slot = 1;
-  // 2. Deterministic slot assignment from inline match creator/opponent.
-  else if (room.metaCreatorId && playerId === room.metaCreatorId && !room.players[0]) slot = 0;
-  else if (room.metaOpponentId && playerId === room.metaOpponentId && !room.players[1]) slot = 1;
-  // 3. First empty slot (prefer slot 0 if creator not reserved).
-  else if (!room.players[0] && (!room.metaCreatorId || playerId === room.metaCreatorId)) slot = 0;
-  else if (!room.players[1] && (!room.metaOpponentId || playerId === room.metaOpponentId)) slot = 1;
-  // 4. Fallback for open rooms / missing chosen_inline_result metadata.
-  else if (!room.players[0]) slot = 0;
-  else if (!room.players[1]) slot = 1;
+  // Enforce 5-minute expiry on waiting rooms.
+  if (room.status === "waiting" && room.expiresAt && Date.now() >= room.expiresAt) {
+    room.status = "expired";
+    void markMatchRoomStatus(rawRoomId, "expired");
+    safeSend(ws, {
+      type: "match:error",
+      error: "انتهت مهلة هذه الغرفة (5 دقائق).",
+    });
+    return;
+  }
 
-  if (slot === -1) {
-    // Allow reclaiming disconnected slot in anonymous/local tests if Telegram ID matches.
-    if (numericTgId && room.metaCreatorId === `tg:${numericTgId}` && !room.players[0]?.connected) {
+  // 1. Check if player already holds a slot (reconnection).
+  let slot = room.players.findIndex((p) => p && p.id === playerId);
+  if (slot === -1 && numericTgId) {
+    if (room.metaCreatorId === `tg:${numericTgId}` && room.players[0] && !room.players[0].connected) {
       slot = 0;
-    } else if (numericTgId && room.metaOpponentId === `tg:${numericTgId}` && !room.players[1]?.connected) {
+    } else if (
+      room.metaOpponentId === `tg:${numericTgId}` &&
+      room.players[1] &&
+      !room.players[1].connected
+    ) {
+      slot = 1;
+    }
+  }
+
+  // 2. If room already started (playing/finished) or is full and this is a newcomer -> Spectator mode!
+  const isRoomFull = activePlayerCount(room) >= room.maxPlayers;
+  const isLiveOrEnded = room.status === "playing" || room.status === "finished";
+  if (slot === -1 && (isRoomFull || isLiveOrEnded)) {
+    room.spectators = room.spectators.filter((s) => s.id !== playerId && s.ws !== ws);
+    room.spectators.push({ id: playerId, name, ws });
+    socketMeta.set(ws, { roomId: room.roomId, slot: null, role: "spectator", alive: true });
+    room.updatedAt = Date.now();
+    safeSend(ws, buildStatePayload(room, 0, "spectator", true));
+    broadcastRoomState(room, false);
+    return;
+  }
+
+  // 3. Assign slot deterministically when waiting.
+  if (slot === -1) {
+    if (room.metaCreatorId && playerId === room.metaCreatorId && !room.players[0]) {
+      slot = 0;
+    } else if (
+      room.metaOpponentId &&
+      playerId === room.metaOpponentId &&
+      !room.players[1]
+    ) {
       slot = 1;
     } else {
-      safeSend(ws, { type: "match:error", error: "الغرفة مكتملة بالفعل." });
-      return;
+      for (let i = 0; i < room.maxPlayers; i += 1) {
+        if (!room.players[i]) {
+          // Reserve slot 0 briefly for known creator if someone else enters first.
+          if (i === 0 && room.metaCreatorId && playerId !== room.metaCreatorId && room.maxPlayers > 1 && !room.players[1]) {
+            continue;
+          }
+          slot = i;
+          break;
+        }
+      }
+      if (slot === -1) {
+        slot = room.players.findIndex((p) => !p);
+      }
     }
+  }
+
+  if (slot === -1) {
+    // Fallback spectator.
+    room.spectators.push({ id: playerId, name, ws });
+    socketMeta.set(ws, { roomId: room.roomId, slot: null, role: "spectator", alive: true });
+    safeSend(ws, buildStatePayload(room, 0, "spectator", true));
+    return;
   }
 
   const existing = room.players[slot];
@@ -255,6 +388,7 @@ async function handleJoin(ws, msg) {
     } catch {}
   }
 
+  const team = room.mode === "2vs2" ? (slot % 2 === 0 ? 0 : 1) : slot;
   room.players[slot] = {
     slot,
     id: playerId,
@@ -264,31 +398,40 @@ async function handleJoin(ws, msg) {
     discId,
     cueId,
     themeId,
+    team,
+    chatPrivacy,
     connected: true,
     rematchReady: existing?.rematchReady || false,
     ws,
   };
 
-  socketMeta.set(ws, { roomId: room.roomId, slot, alive: true });
+  socketMeta.set(ws, { roomId: room.roomId, slot, role: "player", alive: true });
   room.updatedAt = Date.now();
 
-  if (room.players[0] && room.players[1] && room.status === "waiting") {
+  const count = activePlayerCount(room);
+  if (room.status === "waiting" && count >= room.maxPlayers) {
     room.status = "playing";
     room.turn = room.starterSlot;
+    void markMatchRoomStatus(room.roomId, "playing");
   }
 
-  // Send reconnecting/joining player full event replay so state stays 100% synced.
-  safeSend(ws, buildStatePayload(room, slot, true));
-  const otherSlot = slot === 0 ? 1 : 0;
-  const other = room.players[otherSlot];
-  if (other?.ws) {
-    safeSend(other.ws, buildStatePayload(room, otherSlot, false));
+  // Send joining player full event replay & chat history.
+  safeSend(ws, buildStatePayload(room, slot, "player", true));
+
+  // Notify others (with updated cosmetics, frameId, discId, cueId, presence).
+  for (let s = 0; s < room.players.length; s += 1) {
+    if (s === slot) continue;
+    const other = room.players[s];
+    if (other?.ws) {
+      safeSend(other.ws, buildStatePayload(room, s, "player", false));
+    }
   }
+  broadcastToSpectators(room, buildStatePayload(room, 0, "spectator", false));
 }
 
-function getRoomAndSlot(ws) {
+function getRoomAndActor(ws) {
   const meta = socketMeta.get(ws);
-  if (!meta?.roomId || meta.slot === null) return null;
+  if (!meta?.roomId || meta.role !== "player" || meta.slot === null) return null;
   const room = rooms.get(meta.roomId);
   if (!room) return null;
   const player = room.players[meta.slot];
@@ -296,14 +439,35 @@ function getRoomAndSlot(ws) {
   return { room, slot: meta.slot, player };
 }
 
-function handleMove(ws, msg) {
-  const ctx = getRoomAndSlot(ws);
+function handleStartMatch(ws) {
+  const ctx = getRoomAndActor(ws);
   if (!ctx) return;
   const { room, slot } = ctx;
-  if (room.status === "waiting") return;
+  if (room.status !== "waiting") return;
+  if (slot !== 0) return;
+  if (activePlayerCount(room) < 2) return;
+
+  room.status = "playing";
+  room.turn = room.starterSlot;
+  room.updatedAt = Date.now();
+  void markMatchRoomStatus(room.roomId, "playing");
+  broadcastRoomState(room, false);
+}
+
+function handleMove(ws, msg) {
+  const ctx = getRoomAndActor(ws);
+  if (!ctx) return;
+  const { room, slot } = ctx;
+  if (room.status === "waiting" || room.status === "expired") return;
 
   const kind = sanitizeString(msg.kind, 48, "move");
-  const nextTurn = msg.nextTurn === 0 || msg.nextTurn === 1 ? msg.nextTurn : undefined;
+  const nextTurn =
+    typeof msg.nextTurn === "number" &&
+    Number.isInteger(msg.nextTurn) &&
+    msg.nextTurn >= 0 &&
+    msg.nextTurn < room.maxPlayers
+      ? msg.nextTurn
+      : undefined;
 
   room.seq += 1;
   room.updatedAt = Date.now();
@@ -335,41 +499,117 @@ function handleMove(ws, msg) {
     turn: room.turn,
   });
 
-  const other = room.players[slot === 0 ? 1 : 0];
-  if (other?.ws) {
-    safeSend(other.ws, {
-      type: "match:event",
-      ...eventRecord,
-    });
+  const eventPacket = {
+    type: "match:event",
+    ...eventRecord,
+  };
+  for (let s = 0; s < room.players.length; s += 1) {
+    if (s === slot) continue;
+    const other = room.players[s];
+    if (other?.ws) safeSend(other.ws, eventPacket);
   }
+  broadcastToSpectators(room, eventPacket);
 }
 
 function handleStream(ws, msg) {
-  const ctx = getRoomAndSlot(ws);
+  const ctx = getRoomAndActor(ws);
   if (!ctx) return;
   const { room, slot } = ctx;
   room.updatedAt = Date.now();
 
-  const other = room.players[slot === 0 ? 1 : 0];
-  if (!other?.ws) return;
-
-  safeSend(other.ws, {
+  const streamPacket = {
     type: "match:stream",
     fromSlot: slot,
     kind: sanitizeString(msg.kind, 48, "stream"),
     payload: msg.payload ?? null,
     serverNow: Date.now(),
-  });
+  };
+
+  for (let s = 0; s < room.players.length; s += 1) {
+    if (s === slot) continue;
+    const other = room.players[s];
+    if (other?.ws) safeSend(other.ws, streamPacket);
+  }
+  broadcastToSpectators(room, streamPacket);
+}
+
+function handleChat(ws, msg) {
+  const ctx = getRoomAndActor(ws);
+  if (!ctx) {
+    safeSend(ws, {
+      type: "chat:error",
+      error: "المشاهدون لا يمكنهم إرسال رسائل في الدردشة.",
+    });
+    return;
+  }
+  const { room, slot, player } = ctx;
+  const text = sanitizeString(msg.text, 200);
+  if (!text) return;
+
+  // Mutual opt-in privacy enforcement: sender must allow everyone.
+  if (player.chatPrivacy !== "everyone") {
+    safeSend(ws, {
+      type: "chat:error",
+      error: "فعّل الدردشة على «الجميع» من إعدادات حسابك لإرسال الرسائل.",
+    });
+    return;
+  }
+
+  const others = room.players.filter((p, idx) => p && idx !== slot);
+  const allowedRecipients = others.filter((p) => p.chatPrivacy === "everyone");
+
+  if (others.length > 0 && allowedRecipients.length === 0) {
+    safeSend(ws, {
+      type: "chat:error",
+      error: "الطرف الآخر أغلق الدردشة من إعدادات حسابه.",
+    });
+    return;
+  }
+
+  const chatRecord = {
+    id: crypto.randomBytes(6).toString("hex"),
+    fromSlot: slot,
+    fromId: player.id,
+    fromName: player.name,
+    fromAvatar: player.photoUrl,
+    fromFrameId: player.frameId,
+    text,
+    ts: Date.now(),
+  };
+
+  room.chatHistory.push(chatRecord);
+  if (room.chatHistory.length > MAX_CHAT_HISTORY) {
+    room.chatHistory.splice(0, room.chatHistory.length - MAX_CHAT_HISTORY);
+  }
+  room.updatedAt = Date.now();
+
+  const pkt = { type: "chat:msg", message: chatRecord };
+  safeSend(ws, pkt);
+  for (const recipient of allowedRecipients) {
+    if (recipient.ws) safeSend(recipient.ws, pkt);
+  }
+}
+
+function handlePrivacyUpdate(ws, msg) {
+  const ctx = getRoomAndActor(ws);
+  if (!ctx) return;
+  const { room, player } = ctx;
+  player.chatPrivacy = sanitizePrivacy(msg.chatPrivacy);
+  room.updatedAt = Date.now();
+  broadcastRoomState(room, false);
 }
 
 function handleFinish(ws, msg) {
-  const ctx = getRoomAndSlot(ws);
+  const ctx = getRoomAndActor(ws);
   if (!ctx) return;
   const { room } = ctx;
   if (room.status === "finished") return;
 
   const w = msg.winnerSlot;
-  if (w !== 0 && w !== 1 && w !== "draw") return;
+  const validWinner =
+    w === "draw" ||
+    (typeof w === "number" && Number.isInteger(w) && w >= 0 && w < room.maxPlayers);
+  if (!validWinner) return;
 
   room.status = "finished";
   room.winnerSlot = w;
@@ -382,7 +622,7 @@ function handleFinish(ws, msg) {
 }
 
 function handleRematch(ws) {
-  const ctx = getRoomAndSlot(ws);
+  const ctx = getRoomAndActor(ws);
   if (!ctx) return;
   const { room, slot } = ctx;
   const player = room.players[slot];
@@ -391,13 +631,12 @@ function handleRematch(ws) {
   player.rematchReady = true;
   room.updatedAt = Date.now();
 
-  const p0 = room.players[0];
-  const p1 = room.players[1];
+  const active = room.players.filter(Boolean);
+  const allReady = active.length >= 2 && active.every((p) => p.rematchReady);
 
-  if (p0?.rematchReady && p1?.rematchReady) {
-    p0.rematchReady = false;
-    p1.rematchReady = false;
-    room.starterSlot = room.starterSlot === 0 ? 1 : 0;
+  if (allReady) {
+    for (const p of active) p.rematchReady = false;
+    room.starterSlot = getNextActiveSlot(room, room.starterSlot);
     room.turn = room.starterSlot;
     room.seed = generateSeed();
     room.seq = 0;
@@ -407,30 +646,40 @@ function handleRematch(ws) {
     room.winReason = null;
     room.status = "playing";
 
-    for (const s of [0, 1]) {
-      const target = room.players[s];
-      if (target?.ws) {
-        safeSend(target.ws, {
+    for (const p of active) {
+      if (p.ws) {
+        safeSend(p.ws, {
           type: "match:rematch_start",
           seed: room.seed,
           turn: room.turn,
-          yourSlot: s,
+          yourSlot: p.slot,
         });
       }
     }
+    broadcastToSpectators(room, {
+      type: "match:rematch_start",
+      seed: room.seed,
+      turn: room.turn,
+      yourSlot: 0,
+    });
   }
 
   broadcastRoomState(room, false);
 }
 
 function handleForfeit(ws) {
-  const ctx = getRoomAndSlot(ws);
+  const ctx = getRoomAndActor(ws);
   if (!ctx) return;
   const { room, slot } = ctx;
   if (room.status === "finished") return;
 
   room.status = "finished";
-  room.winnerSlot = slot === 0 ? 1 : 0;
+  if (room.maxPlayers === 2) {
+    room.winnerSlot = slot === 0 ? 1 : 0;
+  } else {
+    const other = room.players.find((p, idx) => p && idx !== slot);
+    room.winnerSlot = other ? other.slot : "draw";
+  }
   room.winReason = "forfeit";
   room.updatedAt = Date.now();
   broadcastRoomState(room, false);
@@ -439,8 +688,8 @@ function handleForfeit(ws) {
 export function getRealtimeStats() {
   let activeSockets = 0;
   for (const room of rooms.values()) {
-    if (room.players[0]?.connected) activeSockets += 1;
-    if (room.players[1]?.connected) activeSockets += 1;
+    activeSockets += room.players.filter((p) => p?.connected).length;
+    activeSockets += room.spectators.length;
   }
   return {
     rooms: rooms.size,
@@ -472,7 +721,7 @@ export function attachRealtimeServer(httpServer) {
   httpServer.on("upgrade", handleUpgrade);
 
   wss.on("connection", (ws) => {
-    socketMeta.set(ws, { roomId: null, slot: null, alive: true });
+    socketMeta.set(ws, { roomId: null, slot: null, role: null, alive: true });
 
     ws.on("pong", () => {
       const meta = socketMeta.get(ws);
@@ -492,6 +741,9 @@ export function attachRealtimeServer(httpServer) {
         case "match:join":
           void handleJoin(ws, msg);
           break;
+        case "match:start":
+          handleStartMatch(ws);
+          break;
         case "match:move":
           handleMove(ws, msg);
           break;
@@ -510,6 +762,12 @@ export function attachRealtimeServer(httpServer) {
         case "match:leave":
           leaveCurrentRoom(ws, true);
           break;
+        case "match:privacy":
+          handlePrivacyUpdate(ws, msg);
+          break;
+        case "chat:send":
+          handleChat(ws, msg);
+          break;
         case "match:ping":
           safeSend(ws, { type: "match:pong", serverNow: Date.now() });
           break;
@@ -527,7 +785,6 @@ export function attachRealtimeServer(httpServer) {
     });
   });
 
-  // Render free-tier keep-alive heartbeat (prevents idle proxy disconnects).
   const heartbeat = setInterval(() => {
     for (const ws of wss.clients) {
       const meta = socketMeta.get(ws);
@@ -547,13 +804,18 @@ export function attachRealtimeServer(httpServer) {
   }, HEARTBEAT_INTERVAL_MS);
   heartbeat.unref?.();
 
-  // Lightweight memory cleanup for Render 512MB tier.
   const cleanup = setInterval(() => {
     const now = Date.now();
     for (const [id, room] of rooms.entries()) {
-      const anyConnected = Boolean(room.players[0]?.connected || room.players[1]?.connected);
+      const anyConnected =
+        room.players.some((p) => p?.connected) || room.spectators.length > 0;
       const idleMs = now - room.updatedAt;
-      if (!anyConnected && room.status === "finished" && idleMs > FINISHED_ROOM_TTL_MS) {
+      if (room.status === "waiting" && room.expiresAt && now >= room.expiresAt) {
+        room.status = "expired";
+        void markMatchRoomStatus(id, "expired");
+        broadcastRoomState(room, false);
+      }
+      if (!anyConnected && (room.status === "finished" || room.status === "expired") && idleMs > FINISHED_ROOM_TTL_MS) {
         rooms.delete(id);
       } else if (!anyConnected && idleMs > ROOM_IDLE_TTL_MS) {
         rooms.delete(id);

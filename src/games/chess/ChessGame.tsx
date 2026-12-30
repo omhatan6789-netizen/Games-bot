@@ -245,13 +245,22 @@ export function ChessGame({
     setOutcome(null);
   }, []);
 
-  const commitMove = useCallback((mv: ChessMove, fromRemote = false) => {
-    if (isOnline && !fromRemote) {
-      online.sendMove("move", mv, { nextTurn: myColor === "w" ? 1 : 0 });
-    }
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
+
+  const commitMove = useCallback((mv: ChessMove, fromRemote = false, remoteState?: ChessState | null) => {
     setState((prev) => {
-      const movingPiece = prev.board[mv.from.r][mv.from.c];
-      const next = applyChessMove(prev, mv);
+      const movingPiece = prev.board[mv.from.r]?.[mv.from.c] || null;
+      const next = remoteState || applyChessMove(prev, mv);
+
+      if (isOnline && !fromRemote) {
+        const nextTurnSlot: 0 | 1 = next.turn === "w" ? 0 : 1;
+        onlineRef.current.sendMove(
+          "move",
+          { move: mv, state: next },
+          { nextTurn: nextTurnSlot, state: next as unknown as Record<string, unknown> }
+        );
+      }
 
       if (movingPiece) {
         const finalPiece: ChessPiece = mv.promotion
@@ -310,26 +319,31 @@ export function ChessGame({
       return next;
     });
     setSelected(null);
-  }, [isOnline, online, myColor]);
+  }, [isOnline, myColor]);
 
   const commitMoveRef = useRef(commitMove);
   commitMoveRef.current = commitMove;
 
   useEffect(() => {
     if (!isOnline) return;
-    return online.subscribe((pkt) => {
+    return onlineRef.current.subscribe((pkt) => {
       if (pkt.type === "rematch_start") {
         reset();
         return;
       }
       if (pkt.type === "event" && pkt.event.kind === "move") {
-        const mv = pkt.event.payload as ChessMove | null;
+        // Ignore our own echoed live moves
+        if (!pkt.isReplay && pkt.event.fromSlot === onlineRef.current.mySlot) return;
+        const payload = pkt.event.payload as { move?: ChessMove; state?: ChessState } | ChessMove | null;
+        if (!payload) return;
+        const mv = "move" in payload && payload.move ? payload.move : (payload as ChessMove);
+        const snap = "state" in payload && payload.state ? payload.state : null;
         if (mv?.from && mv?.to) {
-          commitMoveRef.current(mv, true);
+          commitMoveRef.current(mv, true, snap);
         }
       }
     });
-  }, [isOnline, online, reset]);
+  }, [isOnline, reset]);
 
   useEffect(() => {
     if (!isOnline || online.status !== "finished" || outcome) return;
@@ -343,15 +357,19 @@ export function ChessGame({
     }
   }, [isOnline, online.status, online.winnerSlot, online.winReason, online.mySlot, outcome, oppName]);
 
-  // Clocks tick
+  // Clocks tick (respects local player's color in online mode)
   useEffect(() => {
     if (outcome || confirmResign) return;
     const id = window.setInterval(() => {
       if (state.turn === "w") {
         setWhiteTime((t) => {
           if (t <= 1) {
-            playChessSound("loss");
-            setOutcome({ result: "loss", reason: "انتهى وقتك" });
+            const iLost = myColor === "w";
+            playChessSound(iLost ? "loss" : "win");
+            setOutcome({
+              result: iLost ? "loss" : "win",
+              reason: iLost ? "انتهى وقتك" : `انتهى وقت ${oppName}`,
+            });
             return 0;
           }
           return t - 1;
@@ -359,8 +377,12 @@ export function ChessGame({
       } else {
         setBlackTime((t) => {
           if (t <= 1) {
-            playChessSound("win");
-            setOutcome({ result: "win", reason: `انتهى وقت ${botName}` });
+            const iLost = myColor === "b";
+            playChessSound(iLost ? "loss" : "win");
+            setOutcome({
+              result: iLost ? "loss" : "win",
+              reason: iLost ? "انتهى وقتك" : `انتهى وقت ${oppName}`,
+            });
             return 0;
           }
           return t - 1;
@@ -368,7 +390,7 @@ export function ChessGame({
       }
     }, 1000);
     return () => window.clearInterval(id);
-  }, [state.turn, outcome, confirmResign, botName]);
+  }, [state.turn, outcome, confirmResign, myColor, oppName]);
 
   // Bot thinks 2–3 seconds before playing (offline only)
   useEffect(() => {
@@ -431,9 +453,17 @@ export function ChessGame({
     );
 
   const isGameOver = Boolean(outcome);
+  const flipped = myColor === "b";
+  const displayRows = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+  const displayCols = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+  const oppAdv = myColor === "w" ? blackAdv : whiteAdv;
+  const myAdv = myColor === "w" ? whiteAdv : blackAdv;
+  const oppTime = myColor === "w" ? blackTime : whiteTime;
+  const myTime = myColor === "w" ? whiteTime : blackTime;
+  const oppColor: "w" | "b" = myColor === "w" ? "b" : "w";
   // Losing side's King smoothly falls over on checkmate, resign, or timeout!
   const fallenColor =
-    outcome?.result === "loss" ? "w" : outcome?.result === "win" ? "b" : null;
+    outcome?.result === "loss" ? myColor : outcome?.result === "win" ? oppColor : null;
 
   return (
     <div
@@ -461,9 +491,9 @@ export function ChessGame({
             <p className="truncate text-[14px] font-extrabold leading-tight text-[#f7ebda]">
               {oppName}
             </p>
-            {blackAdv > 0 && (
+            {oppAdv > 0 && (
               <span className="text-[11px] font-extrabold text-[#d5b38a] tabular-nums">
-                +{blackAdv}
+                +{oppAdv}
               </span>
             )}
           </div>
@@ -471,10 +501,10 @@ export function ChessGame({
 
         <span
           className={`shrink-0 text-[21px] font-extrabold tracking-tight tabular-nums ${
-            state.turn === "b" && !isGameOver ? "text-[#f8ebda]" : "text-[#c4ad92]"
+            state.turn === oppColor && !isGameOver ? "text-[#f8ebda]" : "text-[#c4ad92]"
           }`}
         >
-          {formatClock(blackTime)}
+          {formatClock(oppTime)}
         </span>
       </header>
 
@@ -498,31 +528,31 @@ export function ChessGame({
         >
           {/* Top A–H coordinates */}
           <div className="pointer-events-none absolute inset-x-[22px] top-[5px] flex h-[14px] items-center justify-around sm:inset-x-[24px]">
-            {FILES.map((f) => (
+            {displayCols.map((c) => (
               <span
-                key={`top-${f}`}
+                key={`top-${c}`}
                 className="font-serif text-[10px] font-bold leading-none text-[#d7be96]"
               >
-                {f}
+                {FILES[c]}
               </span>
             ))}
           </div>
 
           {/* Bottom A–H coordinates */}
           <div className="pointer-events-none absolute inset-x-[22px] bottom-[5px] flex h-[14px] items-center justify-around sm:inset-x-[24px]">
-            {FILES.map((f) => (
+            {displayCols.map((c) => (
               <span
-                key={`bot-${f}`}
+                key={`bot-${c}`}
                 className="font-serif text-[10px] font-bold leading-none text-[#d7be96]"
               >
-                {f}
+                {FILES[c]}
               </span>
             ))}
           </div>
 
           {/* Left 8–1 coordinates */}
           <div className="pointer-events-none absolute inset-y-[22px] left-[5px] flex w-[13px] flex-col items-center justify-around sm:inset-y-[24px]">
-            {Array.from({ length: 8 }).map((_, r) => (
+            {displayRows.map((r) => (
               <span
                 key={`left-${r}`}
                 className="font-serif text-[10px] font-bold leading-none text-[#d7be96]"
@@ -534,7 +564,7 @@ export function ChessGame({
 
           {/* Right 8–1 coordinates */}
           <div className="pointer-events-none absolute inset-y-[22px] right-[5px] flex w-[13px] flex-col items-center justify-around sm:inset-y-[24px]">
-            {Array.from({ length: 8 }).map((_, r) => (
+            {displayRows.map((r) => (
               <span
                 key={`right-${r}`}
                 className="font-serif text-[10px] font-bold leading-none text-[#d7be96]"
@@ -550,8 +580,8 @@ export function ChessGame({
               className="relative grid aspect-square w-full grid-cols-8 grid-rows-8 overflow-hidden"
               dir="ltr"
             >
-              {Array.from({ length: 8 }).map((_, r) =>
-                Array.from({ length: 8 }).map((_, c) => {
+              {displayRows.map((r) =>
+                displayCols.map((c) => {
                   const isLight = (r + c) % 2 === 0;
                   const piece = state.board[r][c];
                   const isSel = selected?.r === r && selected?.c === c;
@@ -630,8 +660,18 @@ export function ChessGame({
                     width: "12.5%",
                     height: "12.5%",
                     transform: `translate(${
-                      (sliding.moved ? sliding.to.c : sliding.from.c) * 100
-                    }%, ${(sliding.moved ? sliding.to.r : sliding.from.r) * 100}%)`,
+                      (flipped
+                        ? 7 - (sliding.moved ? sliding.to.c : sliding.from.c)
+                        : sliding.moved
+                          ? sliding.to.c
+                          : sliding.from.c) * 100
+                    }%, ${
+                      (flipped
+                        ? 7 - (sliding.moved ? sliding.to.r : sliding.from.r)
+                        : sliding.moved
+                          ? sliding.to.r
+                          : sliding.from.r) * 100
+                    }%)`,
                     transition: `transform ${SLIDE_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
                   }}
                   className="pointer-events-none absolute left-0 top-0 z-30 flex items-center justify-center p-[1px]"
@@ -693,9 +733,9 @@ export function ChessGame({
               <p className="truncate text-[14px] font-extrabold leading-tight text-[#f7ebda] drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]">
                 {playerName || "انت"}
               </p>
-              {whiteAdv > 0 && (
+              {myAdv > 0 && (
                 <span className="text-[11px] font-extrabold text-[#f2cb8b] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">
-                  +{whiteAdv}
+                  +{myAdv}
                 </span>
               )}
             </div>
@@ -703,10 +743,10 @@ export function ChessGame({
 
           <span
             className={`relative z-10 shrink-0 text-[21px] font-extrabold tracking-tight tabular-nums drop-shadow-[0_1px_5px_rgba(0,0,0,0.75)] ${
-              state.turn === "w" && !isGameOver ? "text-[#f8ebda]" : "text-[#d5be9e]"
+              state.turn === myColor && !isGameOver ? "text-[#f8ebda]" : "text-[#d5be9e]"
             }`}
           >
-            {formatClock(whiteTime)}
+            {formatClock(myTime)}
           </span>
         </div>
 
@@ -761,7 +801,7 @@ export function ChessGame({
                   }}
                   className="loki-wood-btn-dark flex aspect-square cursor-pointer items-center justify-center rounded-2xl p-2 active:scale-95"
                 >
-                  <ChessPieceSvg type={pt} color="w" />
+                  <ChessPieceSvg type={pt} color={myColor} />
                 </button>
               ))}
             </div>

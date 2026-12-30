@@ -31,7 +31,7 @@ import { OnlineMatchShell } from "./OnlineMatchShell";
 import { PlayerAvatar } from "./PlayerAvatar";
 import { PoolIllustration } from "./PoolIllustrations";
 import { PoolOnlineAdapter } from "./PoolOnlineAdapter";
-import type { LangCode, TelegramUserInfo } from "./types";
+import type { ChatPrivacy, LangCode, TelegramUserInfo } from "./types";
 
 type GameScreen = "lobby" | "tutorial" | "difficulty" | "playing";
 
@@ -48,6 +48,7 @@ interface GameFlowProps {
   equippedFrameId: string | null;
   equippedDiscId: string | null;
   customBanner?: string | null;
+  chatPrivacy?: ChatPrivacy;
   poolProfile: PoolProfileState;
   ownedCueIds: string[];
   onEquipPoolItems: (next: { cueId: string; themeId: string }) => void;
@@ -61,6 +62,20 @@ interface GameFlowProps {
   onClearAutoStart?: () => void;
   onExitToHome: () => void;
   onToast: (msg: string) => void;
+}
+
+function getTabPlayerId(tgId?: number | null): string {
+  if (tgId) return String(tgId);
+  try {
+    const key = "loki_anon_player_id_v1";
+    const existing = window.sessionStorage.getItem(key);
+    if (existing) return existing;
+    const generated = `anon_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    window.sessionStorage.setItem(key, generated);
+    return generated;
+  } catch {
+    return `anon_${Math.random().toString(36).slice(2, 10)}`;
+  }
 }
 
 function toEnDifficulty(d: BotDifficulty): "easy" | "medium" | "hard" {
@@ -82,6 +97,7 @@ export function GameFlow({
   equippedFrameId,
   equippedDiscId,
   customBanner = null,
+  chatPrivacy = "everyone",
   poolProfile: profile,
   ownedCueIds,
   onEquipPoolItems,
@@ -98,6 +114,7 @@ export function GameFlow({
   const [difficulty, setDifficulty] = useState<BotDifficulty>("متوسط");
   const [muted, setMuted] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const [stablePlayerId] = useState(() => getTabPlayerId(user?.id));
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -207,7 +224,7 @@ export function GameFlow({
                 playerAvatar={user?.photo_url || null}
                 playerFrameId={equippedFrameId}
                 botAvatar={botPhotoUrl}
-                clientId={String(user?.id || "guest")}
+                clientId={stablePlayerId}
                 muted={muted}
                 onToggleMute={() => setMuted((prev) => !prev)}
                 myCueId={profile.cueId}
@@ -226,7 +243,7 @@ export function GameFlow({
                   playerFrameId={equippedFrameId}
                   botAvatar={botPhotoUrl}
                   localP2Name={opponentName}
-                  clientId={String(user?.id || "guest")}
+                  clientId={stablePlayerId}
                   onlineRoom={null}
                   amISpectator={false}
                   muted={muted}
@@ -324,13 +341,14 @@ export function GameFlow({
           <OnlineMatchProvider
             roomId={autoStartRoomId}
             gameId={game.id}
-            playerId={String(user?.id || "guest")}
+            playerId={stablePlayerId}
             playerName={playerName}
             playerAvatar={user?.photo_url || null}
             playerFrameId={equippedFrameId}
             playerDiscId={equippedDiscId}
             playerCueId={profile.cueId}
             playerThemeId={profile.themeId}
+            chatPrivacy={chatPrivacy === "none" ? "none" : "everyone"}
           >
             <OnlineMatchShell
               gameTitle={gameTitle}

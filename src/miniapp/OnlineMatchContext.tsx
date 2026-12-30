@@ -8,9 +8,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { ChatPrivacy } from "./types";
 
 export interface OnlinePlayerMeta {
-  slot: 0 | 1;
+  slot: number;
   id: string;
   name: string;
   photoUrl: string | null;
@@ -18,54 +19,83 @@ export interface OnlinePlayerMeta {
   discId: string | null;
   cueId: string;
   themeId: string;
+  team?: number | null;
+  chatPrivacy?: ChatPrivacy;
   connected: boolean;
   rematchReady: boolean;
 }
 
 export interface OnlineEventRecord {
   seq: number;
-  fromSlot: 0 | 1;
+  fromSlot: number;
   kind: string;
   payload: unknown;
-  nextTurn: 0 | 1;
+  nextTurn: number;
   serverNow: number;
 }
 
 export interface OnlineStreamRecord {
-  fromSlot: 0 | 1;
+  fromSlot: number;
   kind: string;
   payload: unknown;
   serverNow: number;
+}
+
+export interface OnlineChatMessage {
+  id: string;
+  fromSlot: number;
+  fromId: string;
+  fromName: string;
+  fromAvatar: string | null;
+  fromFrameId: string | null;
+  text: string;
+  ts: number;
 }
 
 export type OnlinePacket =
   | { type: "event"; event: OnlineEventRecord; isReplay: boolean }
   | { type: "stream"; stream: OnlineStreamRecord }
-  | { type: "rematch_start"; seed: number; turn: 0 | 1; yourSlot: 0 | 1 };
+  | { type: "rematch_start"; seed: number; turn: number; yourSlot: number };
 
 export interface OnlineMatchContextValue {
   isOnline: boolean;
   connected: boolean;
   roomId: string | null;
   gameId: string | null;
-  status: "connecting" | "waiting" | "playing" | "finished" | "error";
+  mode: "1vs1" | "2vs2" | "ffa";
+  maxPlayers: number;
+  status: "connecting" | "waiting" | "playing" | "finished" | "expired" | "error";
+  role: "player" | "spectator";
+  isSpectator: boolean;
+  spectatorCount: number;
+  expiresAt: number | null;
   mySlot: 0 | 1;
+  myIndex: number;
   turn: 0 | 1;
+  turnIndex: number;
   isMyTurn: boolean;
   seed: number;
+  players: Array<OnlinePlayerMeta | null>;
   me: OnlinePlayerMeta | null;
   opponent: OnlinePlayerMeta | null;
-  winnerSlot: 0 | 1 | "draw" | null;
+  winnerSlot: number | "draw" | null;
   winReason: string | null;
   error: string | null;
+  canStartMatch: boolean;
+  chatPrivacy: ChatPrivacy;
+  chatMessages: OnlineChatMessage[];
+  chatError: string | null;
+  sendChat: (text: string) => void;
+  clearChatError: () => void;
+  startMatch: () => void;
   sendMove: (
     kind: string,
     payload: unknown,
-    opts?: { nextTurn?: 0 | 1; state?: Record<string, unknown> }
+    opts?: { nextTurn?: number; state?: Record<string, unknown> }
   ) => void;
   sendStream: (kind: string, payload: unknown) => void;
   sendFinish: (
-    winnerSlot: 0 | 1 | "draw",
+    winnerSlot: number | "draw",
     winReason?: string,
     state?: Record<string, unknown>
   ) => void;
@@ -79,16 +109,32 @@ const OFFLINE_CONTEXT: OnlineMatchContextValue = {
   connected: false,
   roomId: null,
   gameId: null,
+  mode: "1vs1",
+  maxPlayers: 2,
   status: "playing",
+  role: "player",
+  isSpectator: false,
+  spectatorCount: 0,
+  expiresAt: null,
   mySlot: 0,
+  myIndex: 0,
   turn: 0,
+  turnIndex: 0,
   isMyTurn: true,
   seed: 0,
+  players: [],
   me: null,
   opponent: null,
   winnerSlot: null,
   winReason: null,
   error: null,
+  canStartMatch: false,
+  chatPrivacy: "everyone",
+  chatMessages: [],
+  chatError: null,
+  sendChat: () => {},
+  clearChatError: () => {},
+  startMatch: () => {},
   sendMove: () => {},
   sendStream: () => {},
   sendFinish: () => {},
@@ -113,6 +159,8 @@ interface OnlineMatchProviderProps {
   playerDiscId?: string | null;
   playerCueId?: string;
   playerThemeId?: string;
+  chatPrivacy?: ChatPrivacy;
+  maxPlayers?: number;
   children: ReactNode;
 }
 
@@ -126,20 +174,26 @@ export function OnlineMatchProvider({
   playerDiscId = null,
   playerCueId = "basic",
   playerThemeId = "classic_blue",
+  chatPrivacy = "everyone",
+  maxPlayers: initialMaxPlayers,
   children,
 }: OnlineMatchProviderProps) {
   const [connected, setConnected] = useState(false);
   const [status, setStatus] = useState<OnlineMatchContextValue["status"]>("connecting");
-  const [mySlot, setMySlot] = useState<0 | 1>(0);
-  const [turn, setTurn] = useState<0 | 1>(0);
+  const [role, setRole] = useState<"player" | "spectator">("player");
+  const [mode, setMode] = useState<"1vs1" | "2vs2" | "ffa">("1vs1");
+  const [maxPlayers, setMaxPlayers] = useState<number>(initialMaxPlayers || 2);
+  const [spectatorCount, setSpectatorCount] = useState<number>(0);
+  const [expiresAt, setExpiresAt] = useState<number | null>(null);
+  const [myIndex, setMyIndex] = useState<number>(0);
+  const [turnIndex, setTurnIndex] = useState<number>(0);
   const [seed, setSeed] = useState<number>(1337);
-  const [players, setPlayers] = useState<[OnlinePlayerMeta | null, OnlinePlayerMeta | null]>([
-    null,
-    null,
-  ]);
-  const [winnerSlot, setWinnerSlot] = useState<0 | 1 | "draw" | null>(null);
+  const [players, setPlayers] = useState<Array<OnlinePlayerMeta | null>>([null, null]);
+  const [winnerSlot, setWinnerSlot] = useState<number | "draw" | null>(null);
   const [winReason, setWinReason] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<OnlineChatMessage[]>([]);
+  const [chatError, setChatError] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const queueRef = useRef<string[]>([]);
@@ -159,6 +213,8 @@ export function OnlineMatchProvider({
     playerDiscId,
     playerCueId,
     playerThemeId,
+    chatPrivacy,
+    maxPlayers: initialMaxPlayers,
   });
 
   joinProfileRef.current = {
@@ -171,6 +227,8 @@ export function OnlineMatchProvider({
     playerDiscId,
     playerCueId,
     playerThemeId,
+    chatPrivacy,
+    maxPlayers: initialMaxPlayers,
   };
 
   const emitPacket = useCallback((packet: OnlinePacket) => {
@@ -193,6 +251,13 @@ export function OnlineMatchProvider({
       }
     }
   }, []);
+
+  // Push live privacy changes to server if connected.
+  useEffect(() => {
+    if (connected) {
+      rawSend({ type: "match:privacy", chatPrivacy }, false);
+    }
+  }, [chatPrivacy, connected, rawSend]);
 
   useEffect(() => {
     closedManuallyRef.current = false;
@@ -229,6 +294,8 @@ export function OnlineMatchProvider({
             discId: p.playerDiscId,
             cueId: p.playerCueId,
             themeId: p.playerThemeId,
+            chatPrivacy: p.chatPrivacy,
+            maxPlayers: p.maxPlayers,
             initData: window.Telegram?.WebApp?.initData || "",
           })
         );
@@ -247,30 +314,45 @@ export function OnlineMatchProvider({
         }
 
         if (msg.type === "match:state") {
-          const nextSlot: 0 | 1 = msg.yourSlot === 1 ? 1 : 0;
-          setMySlot(nextSlot);
+          const nextRole = msg.role === "spectator" ? "spectator" : "player";
+          const nextSlot = typeof msg.yourSlot === "number" ? msg.yourSlot : 0;
+          setRole(nextRole);
+          setMyIndex(nextSlot);
+          if (msg.mode === "2vs2" || msg.mode === "ffa" || msg.mode === "1vs1") {
+            setMode(msg.mode);
+          }
+          if (typeof msg.maxPlayers === "number" && msg.maxPlayers >= 2) {
+            setMaxPlayers(msg.maxPlayers);
+          }
+          if (typeof msg.spectatorCount === "number") {
+            setSpectatorCount(msg.spectatorCount);
+          }
+          if (typeof msg.expiresAt === "number") {
+            setExpiresAt(msg.expiresAt);
+          }
           setStatus((msg.status as OnlineMatchContextValue["status"]) || "waiting");
-          setTurn(msg.turn === 1 ? 1 : 0);
+          setTurnIndex(typeof msg.turn === "number" ? msg.turn : 0);
           if (typeof msg.seed === "number" && msg.seed > 0) setSeed(msg.seed);
           if (Array.isArray(msg.players)) {
-            setPlayers([
-              (msg.players[0] as OnlinePlayerMeta | null) || null,
-              (msg.players[1] as OnlinePlayerMeta | null) || null,
-            ]);
+            setPlayers(msg.players as Array<OnlinePlayerMeta | null>);
           }
           setWinnerSlot(
-            msg.winnerSlot === 0 || msg.winnerSlot === 1 || msg.winnerSlot === "draw"
+            msg.winnerSlot === "draw" || typeof msg.winnerSlot === "number"
               ? msg.winnerSlot
               : null
           );
           setWinReason(typeof msg.winReason === "string" ? msg.winReason : null);
+
+          if (Array.isArray(msg.chatHistory)) {
+            setChatMessages(msg.chatHistory as OnlineChatMessage[]);
+          }
 
           if (Array.isArray(msg.events)) {
             const events = msg.events as OnlineEventRecord[];
             for (const ev of events) {
               if (ev.seq > seenSeqRef.current) {
                 seenSeqRef.current = ev.seq;
-                if (ev.fromSlot !== nextSlot) {
+                if (nextRole === "spectator" || ev.fromSlot !== nextSlot) {
                   emitPacket({ type: "event", event: ev, isReplay: true });
                 }
               }
@@ -283,7 +365,7 @@ export function OnlineMatchProvider({
           const ev = msg as unknown as OnlineEventRecord;
           if (typeof ev.seq === "number" && ev.seq <= seenSeqRef.current) return;
           if (typeof ev.seq === "number") seenSeqRef.current = ev.seq;
-          if (ev.nextTurn === 0 || ev.nextTurn === 1) setTurn(ev.nextTurn);
+          if (typeof ev.nextTurn === "number") setTurnIndex(ev.nextTurn);
           emitPacket({ type: "event", event: ev, isReplay: false });
           return;
         }
@@ -292,7 +374,7 @@ export function OnlineMatchProvider({
           if (typeof msg.seq === "number" && msg.seq > seenSeqRef.current) {
             seenSeqRef.current = msg.seq;
           }
-          if (msg.turn === 0 || msg.turn === 1) setTurn(msg.turn);
+          if (typeof msg.turn === "number") setTurnIndex(msg.turn);
           return;
         }
 
@@ -300,7 +382,7 @@ export function OnlineMatchProvider({
           emitPacket({
             type: "stream",
             stream: {
-              fromSlot: msg.fromSlot === 1 ? 1 : 0,
+              fromSlot: typeof msg.fromSlot === "number" ? msg.fromSlot : 0,
               kind: String(msg.kind || "stream"),
               payload: msg.payload ?? null,
               serverNow: Number(msg.serverNow || Date.now()),
@@ -309,14 +391,28 @@ export function OnlineMatchProvider({
           return;
         }
 
+        if (msg.type === "chat:msg" && msg.message) {
+          const m = msg.message as OnlineChatMessage;
+          setChatMessages((prev) => {
+            if (prev.some((x) => x.id === m.id)) return prev;
+            return [...prev.slice(-79), m];
+          });
+          return;
+        }
+
+        if (msg.type === "chat:error") {
+          setChatError(String(msg.error || "الدردشة مغلقة حالياً."));
+          return;
+        }
+
         if (msg.type === "match:rematch_start") {
           seenSeqRef.current = 0;
-          const nextTurn: 0 | 1 = msg.turn === 1 ? 1 : 0;
+          const nextTurn = typeof msg.turn === "number" ? msg.turn : 0;
           const nextSeed = typeof msg.seed === "number" ? msg.seed : 1337;
-          const nextSlot: 0 | 1 = msg.yourSlot === 1 ? 1 : 0;
+          const nextSlot = typeof msg.yourSlot === "number" ? msg.yourSlot : 0;
           setSeed(nextSeed);
-          setTurn(nextTurn);
-          setMySlot(nextSlot);
+          setTurnIndex(nextTurn);
+          setMyIndex(nextSlot);
           setWinnerSlot(null);
           setWinReason(null);
           setStatus("playing");
@@ -345,14 +441,11 @@ export function OnlineMatchProvider({
         }
       };
 
-      ws.onerror = () => {
-        // Reconnection is handled in onclose.
-      };
+      ws.onerror = () => {};
     };
 
     connect();
 
-    // Keep Render free-tier socket alive from client side as well.
     const pingId = window.setInterval(() => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: "match:ping" }));
@@ -377,15 +470,18 @@ export function OnlineMatchProvider({
     };
   }, [roomId, gameId, emitPacket]);
 
+  const isSpectator = role === "spectator";
+
   const sendMove = useCallback(
     (
       kind: string,
       payload: unknown,
-      opts?: { nextTurn?: 0 | 1; state?: Record<string, unknown> }
+      opts?: { nextTurn?: number; state?: Record<string, unknown> }
     ) => {
+      if (isSpectator) return;
       clientSeqRef.current += 1;
-      if (opts?.nextTurn === 0 || opts?.nextTurn === 1) {
-        setTurn(opts.nextTurn);
+      if (typeof opts?.nextTurn === "number") {
+        setTurnIndex(opts.nextTurn);
       }
       rawSend({
         type: "match:move",
@@ -396,19 +492,20 @@ export function OnlineMatchProvider({
         clientSeq: clientSeqRef.current,
       });
     },
-    [rawSend]
+    [rawSend, isSpectator]
   );
 
   const sendStream = useCallback(
     (kind: string, payload: unknown) => {
-      // Never queue stale high-frequency motion packets while offline.
+      if (isSpectator) return;
       rawSend({ type: "match:stream", kind, payload }, false);
     },
-    [rawSend]
+    [rawSend, isSpectator]
   );
 
   const sendFinish = useCallback(
-    (winner: 0 | 1 | "draw", reason?: string, state?: Record<string, unknown>) => {
+    (winner: number | "draw", reason?: string, state?: Record<string, unknown>) => {
+      if (isSpectator) return;
       rawSend({
         type: "match:finish",
         winnerSlot: winner,
@@ -416,16 +513,39 @@ export function OnlineMatchProvider({
         state,
       });
     },
-    [rawSend]
+    [rawSend, isSpectator]
   );
 
+  const sendChat = useCallback(
+    (text: string) => {
+      if (isSpectator) {
+        setChatError("المشاهدون لا يمكنهم إرسال رسائل.");
+        return;
+      }
+      const clean = text.trim();
+      if (!clean) return;
+      setChatError(null);
+      rawSend({ type: "chat:send", text: clean.slice(0, 200) });
+    },
+    [rawSend, isSpectator]
+  );
+
+  const clearChatError = useCallback(() => setChatError(null), []);
+
+  const startMatch = useCallback(() => {
+    if (isSpectator) return;
+    rawSend({ type: "match:start" });
+  }, [rawSend, isSpectator]);
+
   const requestRematch = useCallback(() => {
+    if (isSpectator) return;
     rawSend({ type: "match:rematch" });
-  }, [rawSend]);
+  }, [rawSend, isSpectator]);
 
   const forfeit = useCallback(() => {
+    if (isSpectator) return;
     rawSend({ type: "match:forfeit" });
-  }, [rawSend]);
+  }, [rawSend, isSpectator]);
 
   const subscribe = useCallback((handler: (packet: OnlinePacket) => void) => {
     listenersRef.current.add(handler);
@@ -434,8 +554,17 @@ export function OnlineMatchProvider({
     };
   }, []);
 
-  const me = players[mySlot];
-  const opponent = players[mySlot === 0 ? 1 : 0];
+  const mySlot: 0 | 1 = myIndex === 1 ? 1 : 0;
+  const turn: 0 | 1 = turnIndex === 1 ? 1 : 0;
+  const me = players[myIndex] || null;
+  const opponent =
+    players.find((p, idx) => p !== null && idx !== myIndex) || null;
+  const activeCount = players.filter(Boolean).length;
+  const canStartMatch =
+    !isSpectator &&
+    status === "waiting" &&
+    myIndex === 0 &&
+    activeCount >= 2;
 
   const value = useMemo<OnlineMatchContextValue>(
     () => ({
@@ -443,16 +572,32 @@ export function OnlineMatchProvider({
       connected,
       roomId,
       gameId,
+      mode,
+      maxPlayers,
       status,
+      role,
+      isSpectator,
+      spectatorCount,
+      expiresAt,
       mySlot,
+      myIndex,
       turn,
-      isMyTurn: status === "playing" && turn === mySlot,
+      turnIndex,
+      isMyTurn: !isSpectator && status === "playing" && turnIndex === myIndex,
       seed,
+      players,
       me,
       opponent,
       winnerSlot,
       winReason,
       error,
+      canStartMatch,
+      chatPrivacy,
+      chatMessages,
+      chatError,
+      sendChat,
+      clearChatError,
+      startMatch,
       sendMove,
       sendStream,
       sendFinish,
@@ -464,15 +609,31 @@ export function OnlineMatchProvider({
       connected,
       roomId,
       gameId,
+      mode,
+      maxPlayers,
       status,
+      role,
+      isSpectator,
+      spectatorCount,
+      expiresAt,
       mySlot,
+      myIndex,
       turn,
+      turnIndex,
       seed,
+      players,
       me,
       opponent,
       winnerSlot,
       winReason,
       error,
+      canStartMatch,
+      chatPrivacy,
+      chatMessages,
+      chatError,
+      sendChat,
+      clearChatError,
+      startMatch,
       sendMove,
       sendStream,
       sendFinish,

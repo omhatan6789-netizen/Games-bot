@@ -2,10 +2,10 @@ import { pool } from "./db.js";
 
 const VALID_LANGS = new Set(["ar", "en", "ru", "zh-hans", "zh-hant", "fa"]);
 const VALID_THEMES = new Set(["dark", "light"]);
-const VALID_PRIVACY = new Set(["friends", "everyone", "none"]);
+const VALID_PRIVACY = new Set(["everyone", "none"]);
 
-const MAX_AVATAR_LEN = 350_000;
-const MAX_BANNER_LEN = 550_000;
+const MAX_AVATAR_LEN = 2_400_000;
+const MAX_BANNER_LEN = 3_400_000;
 
 let schemaReadyPromise = null;
 
@@ -15,13 +15,15 @@ function cleanText(val, maxLen = 128) {
   return trimmed ? trimmed.slice(0, maxLen) : null;
 }
 
-function cleanImageDataUrl(val, maxLen) {
+function cleanMediaDataUrl(val, maxLen) {
   if (val === null) return null;
   if (typeof val !== "string") return undefined;
   const trimmed = val.trim();
   if (!trimmed) return null;
   if (trimmed.length > maxLen) return undefined;
-  if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+  if (
+    !/^data:(image\/(png|jpeg|jpg|webp|gif)|video\/(mp4|webm));base64,[A-Za-z0-9+/=]+$/.test(trimmed)
+  ) {
     return undefined;
   }
   return trimmed;
@@ -42,7 +44,7 @@ function formatProfileRow(row) {
     winRate,
     lang: VALID_LANGS.has(row?.lang) ? row.lang : "ar",
     theme: VALID_THEMES.has(row?.theme) ? row.theme : "dark",
-    chatPrivacy: VALID_PRIVACY.has(row?.chat_privacy) ? row.chat_privacy : "friends",
+    chatPrivacy: row?.chat_privacy === "none" ? "none" : "everyone",
     customAvatar: typeof row?.custom_avatar === "string" ? row.custom_avatar : null,
     customBanner: typeof row?.custom_banner === "string" ? row.custom_banner : null,
   };
@@ -63,7 +65,7 @@ export async function ensureProfilesSchema() {
       draws INTEGER NOT NULL DEFAULT 0,
       lang TEXT NOT NULL DEFAULT 'ar',
       theme TEXT NOT NULL DEFAULT 'dark',
-      chat_privacy TEXT NOT NULL DEFAULT 'friends',
+      chat_privacy TEXT NOT NULL DEFAULT 'everyone',
       custom_avatar TEXT,
       custom_banner TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -165,14 +167,14 @@ export async function updateProfilePreferences(userId, patch = {}) {
     params.push(patch.chatPrivacy);
   }
   if (Object.hasOwn(patch, "customAvatar")) {
-    const cleaned = cleanImageDataUrl(patch.customAvatar, MAX_AVATAR_LEN);
+    const cleaned = cleanMediaDataUrl(patch.customAvatar, MAX_AVATAR_LEN);
     if (cleaned !== undefined) {
       updates.push(`custom_avatar = $${idx++}`);
       params.push(cleaned);
     }
   }
   if (Object.hasOwn(patch, "customBanner")) {
-    const cleaned = cleanImageDataUrl(patch.customBanner, MAX_BANNER_LEN);
+    const cleaned = cleanMediaDataUrl(patch.customBanner, MAX_BANNER_LEN);
     if (cleaned !== undefined) {
       updates.push(`custom_banner = $${idx++}`);
       params.push(cleaned);

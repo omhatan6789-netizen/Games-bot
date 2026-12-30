@@ -4,6 +4,7 @@ import {
   ALL_DISC_IDS,
   ALL_FRAME_IDS,
   MATCH_WIN_COINS,
+  MEDIA_UNLOCK_PRICE,
   VALID_THEME_IDS,
   getItemPrice,
   isVipInfiniteUser,
@@ -66,6 +67,7 @@ function formatWalletRow(userId, row) {
     userId: String(userId),
     coins: isInfinite ? 0 : Math.max(0, Number(row?.coins ?? 0)),
     isInfinite,
+    mediaUnlocked: Boolean(isInfinite || row?.media_unlocked),
     ownedFrames,
     equippedFrameId,
     ownedDiscs,
@@ -91,8 +93,13 @@ export async function ensureWalletSchema() {
       owned_cues JSONB NOT NULL DEFAULT '["basic"]'::jsonb,
       equipped_cue_id TEXT NOT NULL DEFAULT 'basic',
       equipped_theme_id TEXT NOT NULL DEFAULT 'classic_blue',
+      media_unlocked BOOLEAN NOT NULL DEFAULT FALSE,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `);
+  await pool.query(`
+    ALTER TABLE miniapp_wallets
+    ADD COLUMN IF NOT EXISTS media_unlocked BOOLEAN NOT NULL DEFAULT FALSE
   `);
 }
 
@@ -337,3 +344,60 @@ export async function equipWalletItem(userId, kind, itemId) {
 
   return { ok: false, error: "نوع العنصر غير صالح.", status: 400 };
 }
+
+export async function unlockMedia(userId) {
+  const uid = String(userId);
+  const vip = isVipInfiniteUser(uid);
+  if (!(await ensureReady())) {
+    return { ok: false, error: "قاعدة البيانات غير متصلة حالياً.", status: 503 };
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `INSERT INTO miniapp_wallets (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`,
+      [uid]
+    );
+    const res = await client.query(
+      `SELECT * FROM miniapp_wallets WHERE user_id = $1 FOR UPDATE`,
+      [uid]
+    );
+    const wallet = formatWalletRow(uid, res.rows[0]);
+    if (wallet.mediaUnlocked) {
+      await client.query("COMMIT");
+      return { ok: true, alreadyUnlocked: true, wallet };
+    }
+    if (!vip && wallet.coins < MEDIA_UNLOCK_PRICE) {
+      await client.query("ROLLBACK");
+      return {
+        ok: false,
+        error: `رصيدك غير كافٍ، يلزم ${MEDIA_UNLOCK_PRICE} عملة لتفعيل الفيديو والصور المتحركة.`,
+        status: 400,
+        wallet,
+      };
+    }
+    const updated = await client.query(
+      `UPDATE miniapp_wallets
+       SET coins = CASE WHEN $3 THEN coins ELSE coins - $2 END,
+           media_unlocked = TRUE,
+           updated_at = NOW()
+       WHERE user_id = $1
+       RETURNING *`,
+      [uid, MEDIA_UNLOCK_PRICE, vip]
+    );
+    await client.query("COMMIT");
+    return { ok: true, wallet: formatWalletRow(uid, updated.rows[0]) };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("[WALLET] unlockMedia failed:", err?.message || err);
+    return { ok: false, error: "تعذّر تفعيل ميزة الفيديو والصور المتحركة.", status: 500 };
+  } finally {
+    client.release();
+  }
+}
+
+export async function formatWalletForClient(userId, row) {
+  return formatWalletRow(userId, row);
+}
+

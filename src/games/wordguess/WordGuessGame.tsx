@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Delete, Flag } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Delete, Flag, Trophy } from "lucide-react";
 import { GameEndScreen } from "../../miniapp/GameEndScreen";
 import { useGameReward } from "../../miniapp/GameRewardContext";
 import { useOnlineMatch } from "../../miniapp/OnlineMatchContext";
@@ -10,6 +10,8 @@ import { WORDS_FIVE, WORDS_FOUR } from "./words";
 
 type Difficulty = "سهل" | "متوسط" | "صعب";
 type TileState = "green" | "green_purple" | "orange" | "yellow_purple" | "white";
+
+const TOTAL_ROUNDS = 7;
 
 function fold(s: string): string {
   return String(s || "")
@@ -54,18 +56,16 @@ function computeFeedback(target: string, guess: string): TileState[] {
   return out as TileState[];
 }
 
-function pickWord(difficulty: Difficulty, seed?: number): string {
-  const rng = seed ? createSeededRng(seed) : Math.random;
-  const pool =
-    seed
-      ? WORDS_FIVE
+function pickWordForRound(difficulty: Difficulty, roundNum: number, seed?: number): string {
+  const rng = seed ? createSeededRng(seed + roundNum * 977 + 13) : Math.random;
+  // Randomly mix 4-letter and 5-letter words across all 7 rounds.
+  const useFour =
+    seed || difficulty === "متوسط"
+      ? rng() < 0.5
       : difficulty === "سهل"
-        ? WORDS_FOUR
-        : difficulty === "صعب"
-          ? WORDS_FIVE
-          : rng() < 0.5
-            ? WORDS_FOUR
-            : WORDS_FIVE;
+        ? rng() < 0.7
+        : rng() < 0.35;
+  const pool = useFour ? WORDS_FOUR : WORDS_FIVE;
   return pool[Math.floor(rng() * pool.length)];
 }
 
@@ -127,21 +127,158 @@ export function WordGuessGame({
   const { customBanner } = useGameReward();
   const online = useOnlineMatch();
   const isOnline = online.isOnline;
-  const oppName = isOnline ? online.opponent?.name || botName : botName;
-  const oppAvatar = isOnline ? online.opponent?.photoUrl || botAvatar : botAvatar;
-  const oppFrameId = isOnline ? online.opponent?.frameId || null : null;
 
+  const activePlayers = useMemo(() => {
+    if (!isOnline) return [];
+    return online.players
+      .map((p, idx) => (p ? { ...p, slot: idx } : null))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p));
+  }, [isOnline, online.players]);
+
+  const mySlot = online.myIndex;
   const maxAttempts = isOnline ? 6 : difficulty === "سهل" ? 7 : difficulty === "متوسط" ? 6 : 5;
-  const [target, setTarget] = useState(() => pickWord(difficulty, isOnline ? online.seed : undefined));
+
+  const [seedBase, setSeedBase] = useState(() => (isOnline ? online.seed : 0));
+  const [roundNum, setRoundNum] = useState(1);
+  const [target, setTarget] = useState(() =>
+    pickWordForRound(difficulty, 1, isOnline ? online.seed : undefined)
+  );
   const [guesses, setGuesses] = useState<{ guess: string; fb: TileState[] }[]>([]);
-  const [oppAttempts, setOppAttempts] = useState(0);
   const [current, setCurrent] = useState("");
-  const [status, setStatus] = useState<"playing" | "won" | "lost">("playing");
+  const [roundState, setRoundState] = useState<"playing" | "round_over">("playing");
+  const [matchOver, setMatchOver] = useState(false);
+  const [scoresBySlot, setScoresBySlot] = useState<Record<number, number>>({});
+  const [attemptsBySlot, setAttemptsBySlot] = useState<Record<number, number>>({});
+  const [botScore, setBotScore] = useState(0);
   const [surrendered, setSurrendered] = useState(false);
   const [oppSurrendered, setOppSurrendered] = useState(false);
   const [confirmSurrender, setConfirmSurrender] = useState(false);
   const [notice, setNotice] = useState<string>("");
+
+  const nextRoundTimerRef = useRef<number | null>(null);
   const wordLen = useMemo(() => Array.from(norm(target)).length, [target]);
+
+  const clearTimer = useCallback(() => {
+    if (nextRoundTimerRef.current !== null) {
+      window.clearTimeout(nextRoundTimerRef.current);
+      nextRoundTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearTimer, [clearTimer]);
+
+  const startRound = useCallback(
+    (nextRound: number, sBase: number) => {
+      clearTimer();
+      setRoundNum(nextRound);
+      setTarget(pickWordForRound(difficulty, nextRound, isOnline ? sBase : undefined));
+      setGuesses([]);
+      setCurrent("");
+      setRoundState("playing");
+      setAttemptsBySlot({});
+      setNotice("");
+    },
+    [clearTimer, difficulty, isOnline]
+  );
+
+  const scheduleAdvance = useCallback(
+    (currentRound: number, sBase: number, delayMs = 1750) => {
+      clearTimer();
+      nextRoundTimerRef.current = window.setTimeout(() => {
+        if (currentRound >= TOTAL_ROUNDS) {
+          setMatchOver(true);
+        } else {
+          startRound(currentRound + 1, sBase);
+        }
+      }, delayMs);
+    },
+    [clearTimer, startRound]
+  );
+
+  const reset = useCallback(
+    (nextSeed?: number) => {
+      clearTimer();
+      const s = isOnline ? (nextSeed ?? online.seed) : 0;
+      setSeedBase(s);
+      setScoresBySlot({});
+      setBotScore(0);
+      setMatchOver(false);
+      setSurrendered(false);
+      setOppSurrendered(false);
+      setConfirmSurrender(false);
+      startRound(1, s);
+    },
+    [clearTimer, isOnline, online.seed, startRound]
+  );
+
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
+  const roundNumRef = useRef(roundNum);
+  roundNumRef.current = roundNum;
+  const roundStateRef = useRef(roundState);
+  roundStateRef.current = roundState;
+  const seedBaseRef = useRef(seedBase);
+  seedBaseRef.current = seedBase;
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  const scheduleAdvanceRef = useRef(scheduleAdvance);
+  scheduleAdvanceRef.current = scheduleAdvance;
+
+  // Keep seed synced once server provides room seed.
+  useEffect(() => {
+    if (!isOnline || !online.seed) return;
+    if (online.seed !== seedBase && roundNum === 1 && guesses.length === 0 && Object.keys(scoresBySlot).length === 0) {
+      setSeedBase(online.seed);
+      setTarget(pickWordForRound(difficulty, 1, online.seed));
+    }
+  }, [isOnline, online.seed, seedBase, roundNum, guesses.length, scoresBySlot, difficulty]);
+
+  useEffect(() => {
+    if (!isOnline) return;
+    return onlineRef.current.subscribe((pkt) => {
+      if (pkt.type === "rematch_start") {
+        reset(pkt.seed);
+        return;
+      }
+      if (pkt.type === "event") {
+        if (pkt.event.kind === "progress") {
+          const d = pkt.event.payload as { attempts?: number; roundNum?: number } | null;
+          if (d && d.roundNum === roundNumRef.current && typeof d.attempts === "number") {
+            setAttemptsBySlot((prev) => ({
+              ...prev,
+              [pkt.event.fromSlot]: d.attempts!,
+            }));
+          }
+        } else if (pkt.event.kind === "round_win") {
+          if (!pkt.isReplay && pkt.event.fromSlot === onlineRef.current.myIndex) return;
+          const d = pkt.event.payload as { roundNum?: number; winnerName?: string } | null;
+          if (!d || d.roundNum !== roundNumRef.current) return;
+          if (roundStateRef.current === "round_over") return;
+          setRoundState("round_over");
+          setScoresBySlot((prev) => ({
+            ...prev,
+            [pkt.event.fromSlot]: (prev[pkt.event.fromSlot] || 0) + 1,
+          }));
+          setNotice(
+            `${d.winnerName || "لاعب"} عرف الكلمة: ${targetRef.current}`
+          );
+          scheduleAdvanceRef.current(roundNumRef.current, seedBaseRef.current, 1850);
+        }
+      }
+    });
+  }, [isOnline, reset]);
+
+  useEffect(() => {
+    if (!isOnline || online.status !== "finished" || matchOver) return;
+    if (online.winReason === "forfeit") {
+      if (online.winnerSlot === mySlot) {
+        setOppSurrendered(true);
+      } else {
+        setSurrendered(true);
+      }
+      setMatchOver(true);
+    }
+  }, [isOnline, online.status, online.winnerSlot, online.winReason, mySlot, matchOver]);
 
   const keyColors = useMemo(() => {
     const map: Record<string, TileState> = {};
@@ -153,8 +290,7 @@ export function WordGuessGame({
       green: 5,
     };
     for (const row of guesses) {
-      const chars = Array.from(row.guess);
-      chars.forEach((ch, idx) => {
+      Array.from(row.guess).forEach((ch, idx) => {
         const st = row.fb[idx];
         if (!map[ch] || rank[st] > rank[map[ch]]) map[ch] = st;
       });
@@ -162,50 +298,8 @@ export function WordGuessGame({
     return map;
   }, [guesses]);
 
-  const reset = useCallback((nextSeed?: number) => {
-    setTarget(pickWord(difficulty, isOnline ? (nextSeed ?? online.seed) : undefined));
-    setGuesses([]);
-    setOppAttempts(0);
-    setCurrent("");
-    setStatus("playing");
-    setSurrendered(false);
-    setOppSurrendered(false);
-    setConfirmSurrender(false);
-    setNotice("");
-  }, [difficulty, isOnline, online.seed]);
-
-  useEffect(() => {
-    if (!isOnline) return;
-    return online.subscribe((pkt) => {
-      if (pkt.type === "rematch_start") {
-        reset(pkt.seed);
-        return;
-      }
-      if (pkt.type === "event" && pkt.event.kind === "progress") {
-        const d = pkt.event.payload as { attempts?: number } | null;
-        if (typeof d?.attempts === "number") setOppAttempts(d.attempts);
-      } else if (pkt.type === "event" && pkt.event.kind === "win") {
-        setStatus("lost");
-        setNotice(`${oppName} عرف الكلمة قبلك!`);
-      }
-    });
-  }, [isOnline, online, oppName, reset]);
-
-  useEffect(() => {
-    if (!isOnline || online.status !== "finished" || status !== "playing") return;
-    if (online.winReason === "forfeit") {
-      if (online.winnerSlot === online.mySlot) {
-        setOppSurrendered(true);
-        setStatus("won");
-      } else {
-        setSurrendered(true);
-        setStatus("lost");
-      }
-    }
-  }, [isOnline, online.status, online.winnerSlot, online.winReason, online.mySlot, status]);
-
   const submit = useCallback(() => {
-    if (status !== "playing") return;
+    if (matchOver || roundState !== "playing" || online.isSpectator) return;
     const len = Array.from(norm(current)).length;
     if (len !== wordLen) {
       setNotice(`اكتب كلمة من ${wordLen} أحرف`);
@@ -216,36 +310,69 @@ export function WordGuessGame({
     const nextGuesses = [...guesses, { guess: current, fb }];
     setGuesses(nextGuesses);
     setCurrent("");
+
     if (norm(current) === norm(target)) {
-      setStatus("won");
+      setRoundState("round_over");
+      setScoresBySlot((prev) => ({
+        ...prev,
+        [mySlot]: (prev[mySlot] || 0) + 1,
+      }));
+      setNotice(`أحسنت! الكلمة: ${target}`);
       if (isOnline) {
-        online.sendMove("win", { attempts: nextGuesses.length });
-        online.sendFinish(online.mySlot, `عرف الكلمة في ${nextGuesses.length} محاولات`);
+        online.sendMove("round_win", {
+          roundNum,
+          winnerName: playerName,
+          attempts: nextGuesses.length,
+        });
       }
+      scheduleAdvance(roundNum, seedBase, 1650);
     } else {
       if (isOnline) {
-        online.sendMove("progress", { attempts: nextGuesses.length });
+        online.sendMove("progress", { roundNum, attempts: nextGuesses.length });
       }
+      setAttemptsBySlot((prev) => ({ ...prev, [mySlot]: nextGuesses.length }));
       if (nextGuesses.length >= maxAttempts) {
-        setStatus("lost");
+        setRoundState("round_over");
+        if (!isOnline) {
+          setBotScore((b) => b + 1);
+        }
+        setNotice(`انتهت المحاولات — الكلمة: ${target}`);
+        scheduleAdvance(roundNum, seedBase, 1950);
       }
     }
-  }, [status, current, wordLen, target, guesses, maxAttempts, isOnline, online]);
+  }, [
+    matchOver,
+    roundState,
+    online,
+    current,
+    wordLen,
+    target,
+    guesses,
+    mySlot,
+    isOnline,
+    roundNum,
+    playerName,
+    seedBase,
+    scheduleAdvance,
+    maxAttempts,
+  ]);
 
-  const addChar = useCallback((ch: string) => {
-    if (status !== "playing") return;
-    setCurrent((prev) => (Array.from(prev).length >= wordLen ? prev : prev + ch));
-    setNotice("");
-  }, [status, wordLen]);
+  const addChar = useCallback(
+    (ch: string) => {
+      if (matchOver || roundState !== "playing" || online.isSpectator) return;
+      setCurrent((prev) => (Array.from(prev).length >= wordLen ? prev : prev + ch));
+      setNotice("");
+    },
+    [matchOver, roundState, online.isSpectator, wordLen]
+  );
 
   const removeChar = useCallback(() => {
-    if (status !== "playing") return;
+    if (matchOver || roundState !== "playing" || online.isSpectator) return;
     setCurrent((prev) => Array.from(prev).slice(0, -1).join(""));
-  }, [status]);
+  }, [matchOver, roundState, online.isSpectator]);
 
-  // Allow hardware keyboard typing on desktop as well
   useEffect(() => {
-    if (status !== "playing" || confirmSurrender) return;
+    if (matchOver || roundState !== "playing" || confirmSurrender) return;
     const validKeys = new Set(KB_ROWS.flat());
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -262,12 +389,59 @@ export function WordGuessGame({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [status, confirmSurrender, submit, removeChar, addChar]);
+  }, [matchOver, roundState, confirmSurrender, submit, removeChar, addChar]);
 
-  const isOver = status !== "playing";
+  const myScore = scoresBySlot[mySlot] || 0;
 
-  // Keep every row (5, 6, or 7) 100% visible above the keyboard on all screen heights.
-  const tileMaxHeight = `clamp(32px, calc((100dvh - 335px) / ${maxAttempts}), 48px)`;
+  // Determine overall winner across up to 8 players (or vs bot).
+  const rankedOnline = useMemo(() => {
+    if (!isOnline) return [];
+    return activePlayers
+      .map((p) => ({
+        ...p,
+        score: scoresBySlot[p.slot] || 0,
+        attempts: attemptsBySlot[p.slot] || 0,
+      }))
+      .sort((a, b) => b.score - a.score);
+  }, [isOnline, activePlayers, scoresBySlot, attemptsBySlot]);
+
+  const topOnline = rankedOnline[0];
+  const oppScore = isOnline
+    ? (rankedOnline.find((p) => p.slot !== mySlot)?.score ?? 0)
+    : botScore;
+  const displayOppName = isOnline
+    ? (topOnline && topOnline.slot !== mySlot
+        ? topOnline.name
+        : online.opponent?.name || botName)
+    : botName;
+  const displayOppAvatar = isOnline
+    ? (topOnline && topOnline.slot !== mySlot
+        ? topOnline.photoUrl
+        : online.opponent?.photoUrl || botAvatar)
+    : botAvatar;
+  const displayOppFrame = isOnline
+    ? (topOnline && topOnline.slot !== mySlot
+        ? topOnline.frameId
+        : online.opponent?.frameId || null)
+    : null;
+
+  const endOutcome: "win" | "loss" | "draw" = oppSurrendered
+    ? "win"
+    : surrendered
+      ? "loss"
+      : isOnline
+        ? topOnline && rankedOnline.filter((p) => p.score === topOnline.score).length > 1
+          ? "draw"
+          : topOnline?.slot === mySlot
+            ? "win"
+            : "loss"
+        : myScore > botScore
+          ? "win"
+          : myScore < botScore
+            ? "loss"
+            : "draw";
+
+  const tileMaxHeight = `clamp(30px, calc((100dvh - 355px) / ${maxAttempts}), 46px)`;
   const boardMaxWidth = wordLen === 4 ? "max-w-[236px]" : "max-w-[288px]";
 
   return (
@@ -277,8 +451,8 @@ export function WordGuessGame({
     >
       {/* Top HUD */}
       <div
-        className={`relative z-20 w-full max-w-[420px] shrink-0 space-y-1.5 transition-all duration-500 ${
-          isOver ? "pointer-events-none -translate-y-4 opacity-0" : "opacity-100"
+        className={`relative z-20 w-full max-w-[430px] shrink-0 space-y-1.5 transition-all duration-500 ${
+          matchOver ? "pointer-events-none -translate-y-4 opacity-0" : "opacity-100"
         }`}
       >
         <div className="flex items-center justify-between gap-2">
@@ -290,40 +464,76 @@ export function WordGuessGame({
             <Flag className="h-3.5 w-3.5 text-[#d7ab71]" />
             <span>استسلام</span>
           </button>
-          <span className="rounded-full border border-[#c99c62]/40 bg-[#2f1e12]/90 px-3 py-1 text-[11px] font-extrabold text-[#f2d4a3] tabular-nums">
-            {wordLen} أحرف · {guesses.length}/{maxAttempts}
+
+          <span className="rounded-full border border-[#d7ab71]/55 bg-[#3b2514]/95 px-3 py-1 text-[11px] font-black text-[#ffe3a3] tabular-nums">
+            الجولة {roundNum}/{TOTAL_ROUNDS} · {wordLen} أحرف
           </span>
         </div>
 
-        {/* Compact Player vs Opponent avatars */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="relative flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden rounded-xl border border-[#c99c62]/45 bg-[#2f1e12]/90 px-2 py-1">
-            {customBanner && (
-              <>
-                <img
-                  src={customBanner}
-                  alt=""
-                  className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
+        {/* Multi-player FFA Scoreboard (supports up to 8 players) */}
+        {isOnline && activePlayers.length > 2 ? (
+          <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
+            {rankedOnline.map((p, idx) => (
+              <div
+                key={p.slot}
+                className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2 py-1 ${
+                  p.slot === mySlot
+                    ? "border-[#d7ab71] bg-[#4b311d]/95"
+                    : "border-[#6b472b]/65 bg-[#2a190e]/90"
+                }`}
+              >
+                {idx === 0 && p.score > 0 && (
+                  <Trophy className="h-3 w-3 text-amber-300" />
+                )}
+                <PlayerAvatar
+                  name={p.name}
+                  photoUrl={p.photoUrl}
+                  frameId={p.frameId}
+                  size="xs"
+                  className="!h-6 !w-6"
                 />
-                <div className="pointer-events-none absolute inset-0 bg-[#1a0f08]/58" aria-hidden="true" />
-              </>
-            )}
-            <PlayerAvatar name={playerName} photoUrl={playerAvatar} frameId={playerFrameId} size="xs" className="relative z-10 !h-7 !w-7" />
-            <span className="relative z-10 truncate text-[11px] font-extrabold drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{playerName || "انت"}</span>
+                <div className="min-w-0 leading-none">
+                  <span className="block max-w-[60px] truncate text-[10px] font-extrabold">
+                    {p.name}
+                  </span>
+                  <span className="text-[9px] font-bold text-[#e5be79] tabular-nums">
+                    {p.score} ن · {p.attempts}/{maxAttempts}
+                  </span>
+                </div>
+              </div>
+            ))}
           </div>
-          <span className="shrink-0 text-[9px] font-black text-[#d7ab71]">VS</span>
-          <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 rounded-xl border border-[#6b472b]/70 bg-[#2f1e12]/90 px-2 py-1">
-            {isOnline && (
-              <span className="shrink-0 text-[10px] font-bold text-[#e5cfa8]/80 tabular-nums">
-                {oppAttempts}/{maxAttempts}
-              </span>
-            )}
-            <span className="truncate text-[11px] font-extrabold text-[#eb998d]">{oppName}</span>
-            <PlayerAvatar name={oppName} photoUrl={oppAvatar} frameId={oppFrameId} isBot={!isOnline} size="xs" className="!h-7 !w-7" />
+        ) : (
+          <div className="flex items-center justify-between gap-2">
+            <div className="relative flex min-w-0 flex-1 items-center justify-between gap-1.5 overflow-hidden rounded-xl border border-[#c99c62]/45 bg-[#2f1e12]/90 px-2 py-1">
+              {customBanner && (
+                <>
+                  <img
+                    src={customBanner}
+                    alt=""
+                    className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
+                  />
+                  <div className="pointer-events-none absolute inset-0 bg-[#1a0f08]/58" aria-hidden="true" />
+                </>
+              )}
+              <div className="relative z-10 flex min-w-0 items-center gap-1.5">
+                <PlayerAvatar name={playerName} photoUrl={playerAvatar} frameId={playerFrameId} size="xs" className="!h-7 !w-7" />
+                <span className="truncate text-[11px] font-extrabold">{playerName || "انت"}</span>
+              </div>
+              <span className="relative z-10 shrink-0 text-sm font-black text-[#f2cb8b] tabular-nums">{myScore}</span>
+            </div>
+            <span className="shrink-0 text-[9px] font-black text-[#d7ab71]">VS</span>
+            <div className="flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-xl border border-[#6b472b]/70 bg-[#2f1e12]/90 px-2 py-1">
+              <span className="shrink-0 text-sm font-black text-[#eb998d] tabular-nums">{oppScore}</span>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate text-[11px] font-extrabold text-[#eb998d]">{displayOppName}</span>
+                <PlayerAvatar name={displayOppName} photoUrl={displayOppAvatar} frameId={displayOppFrame} isBot={!isOnline} size="xs" className="!h-7 !w-7" />
+              </div>
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Color Legend with actual tile swatches */}
+        {/* Color Legend */}
         <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] font-bold text-[#f2e2c8]/90">
           <span className="inline-flex items-center gap-1">
             <span className="h-2.5 w-2.5 rounded-[3px] border border-[#6ee799] bg-[#2f8f4e]" />
@@ -339,7 +549,6 @@ export function WordGuessGame({
           </span>
         </div>
 
-        {/* Fixed-height notice slot so layout never jumps */}
         <div className="flex h-4 items-center justify-center">
           {notice && (
             <p className="text-center text-[11px] font-extrabold text-[#f5cb7b]">{notice}</p>
@@ -347,17 +556,17 @@ export function WordGuessGame({
         </div>
       </div>
 
-      {/* Board Area — takes remaining height between HUD and Keyboard with ZERO overlap */}
+      {/* Board Area */}
       <div className="relative z-10 flex min-h-0 w-full flex-1 items-center justify-center py-1">
         <div
           className={`loki-wood-board-frame flex w-full ${boardMaxWidth} flex-col gap-1 rounded-[20px] p-2 origin-center transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]`}
           style={{
-            transform: isOver ? "translateY(-18vh) scale(0.62)" : "translateY(0) scale(1)",
+            transform: matchOver ? "translateY(-18vh) scale(0.62)" : "translateY(0) scale(1)",
           }}
         >
           {Array.from({ length: maxAttempts }).map((_, rowIdx) => {
             const past = guesses[rowIdx];
-            const isCurrent = rowIdx === guesses.length && status === "playing";
+            const isCurrent = rowIdx === guesses.length && roundState === "playing" && !matchOver;
             const chars = past
               ? Array.from(past.guess)
               : isCurrent
@@ -397,10 +606,10 @@ export function WordGuessGame({
         </div>
       </div>
 
-      {/* Arabic Keyboard in normal flex flow — NEVER overlaps the board */}
+      {/* Arabic Keyboard */}
       <div
         className={`relative z-20 w-full max-w-[430px] shrink-0 space-y-1 pt-1 transition-all duration-500 ${
-          isOver ? "pointer-events-none translate-y-4 opacity-0" : "opacity-100"
+          matchOver ? "pointer-events-none translate-y-4 opacity-0" : "opacity-100"
         }`}
       >
         {KB_ROWS.map((row, rIdx) => (
@@ -423,7 +632,7 @@ export function WordGuessGame({
         <div className="flex gap-2 pt-1">
           <button
             type="button"
-            disabled={Array.from(norm(current)).length !== wordLen}
+            disabled={Array.from(norm(current)).length !== wordLen || roundState !== "playing"}
             onClick={submit}
             className="loki-wood-btn-gold flex-1 cursor-pointer rounded-xl py-2.5 text-sm font-black transition active:scale-95 disabled:opacity-55"
           >
@@ -446,31 +655,33 @@ export function WordGuessGame({
         onConfirm={() => {
           setConfirmSurrender(false);
           setSurrendered(true);
-          setStatus("lost");
+          setMatchOver(true);
           if (isOnline) online.forfeit();
         }}
       />
 
-      {isOver && (
+      {matchOver && (
         <GameEndScreen
           hasLiveShrunkBoard
-          outcome={status === "won" ? "win" : "loss"}
+          outcome={endOutcome}
           reason={
             oppSurrendered
-              ? `استسلم ${oppName}!`
+              ? `استسلم ${displayOppName}!`
               : surrendered
                 ? "اخترت الاستسلام"
-                : status === "won"
-                  ? `عرفت الكلمة في ${guesses.length} محاولات`
-                  : notice || "انتهت المحاولات"
+                : endOutcome === "win"
+                  ? `تصدّرت الجولات الـ ${TOTAL_ROUNDS} بـ ${myScore} نقطة!`
+                  : endOutcome === "draw"
+                    ? `تعادل بعد ${TOTAL_ROUNDS} جولات`
+                    : `انتهت الجولات الـ ${TOTAL_ROUNDS} — فاز ${displayOppName}`
           }
-          scoreText={`الكلمة: ${target}`}
+          scoreText={`${myScore} - ${oppScore}`}
           playerName={playerName || "انت"}
           playerAvatar={playerAvatar}
           playerFrameId={playerFrameId}
-          botName={oppName}
-          botAvatar={oppAvatar}
-          botFrameId={oppFrameId}
+          botName={displayOppName}
+          botAvatar={displayOppAvatar}
+          botFrameId={displayOppFrame}
           onRematch={() => reset()}
           onExit={onExit}
         />

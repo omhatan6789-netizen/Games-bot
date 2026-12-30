@@ -3,24 +3,27 @@ import { InlineKeyboard } from "grammy";
 import { pool } from "./db.js";
 import { DEFAULT_BOT_USERNAME } from "./miniapp-catalog.js";
 
+export const ROOM_WAIT_TIMEOUT_MS = 5 * 60 * 1000;
+
 export const MINIAPP_INLINE_GAMES = [
-  { id: "pool", title: "بلياردو", queryTerms: ["بلياردو", "pool", "8ball", "كرة"] },
-  { id: "chess", title: "شطرنج", queryTerms: ["شطرنج", "chess"] },
-  { id: "darts", title: "السهام", queryTerms: ["السهام", "سهام", "رماية", "darts"] },
-  { id: "chips", title: "شيبس", queryTerms: ["شيبس", "بطاطس", "chips"] },
-  { id: "snowball", title: "كرة ثلج", queryTerms: ["كرة ثلج", "ثلج", "snowball"] },
-  { id: "gravity", title: "تسلق الجاذبية", queryTerms: ["جاذبية", "تسلق", "gravity"] },
-  { id: "connect4", title: "كونكت فور", queryTerms: ["كونكت فور", "كونكت", "connect", "connect4"] },
-  { id: "dots", title: "نقاط ومربعات", queryTerms: ["نقاط", "مربعات", "dots"] },
-  { id: "wordguess", title: "خمن الكلمة", queryTerms: ["خمن الكلمة", "كلمة", "word"] },
-  { id: "numbersort", title: "ترتيب الأرقام", queryTerms: ["ترتيب الارقام", "ترتيب", "ارقام", "numbers"] },
-  { id: "memory", title: "تطابق البطاقات", queryTerms: ["تطابق", "بطاقات", "ذاكرة", "memory"] },
-  { id: "find", title: "المتشابه", queryTerms: ["المتشابه", "متشابه", "find", "spot"] },
-  { id: "numberguess", title: "خمن الرقم", queryTerms: ["خمن الرقم", "رقم", "number"] },
+  { id: "pool", title: "بلياردو", maxPlayers: 2, mode: "1vs1", queryTerms: ["بلياردو", "pool", "8ball", "كرة"] },
+  { id: "chess", title: "شطرنج", maxPlayers: 2, mode: "1vs1", queryTerms: ["شطرنج", "chess"] },
+  { id: "darts", title: "السهام", maxPlayers: 2, mode: "1vs1", queryTerms: ["السهام", "سهام", "رماية", "darts"] },
+  { id: "chips", title: "شيبس", maxPlayers: 2, mode: "1vs1", queryTerms: ["شيبس", "بطاطس", "chips"] },
+  { id: "snowball", title: "كرة ثلج", maxPlayers: 2, mode: "1vs1", queryTerms: ["كرة ثلج", "ثلج", "snowball"] },
+  { id: "gravity", title: "تسلق الجاذبية", maxPlayers: 4, mode: "ffa", queryTerms: ["جاذبية", "تسلق", "gravity"] },
+  { id: "connect4", title: "كونكت فور", maxPlayers: 2, mode: "1vs1", queryTerms: ["كونكت فور", "كونكت", "connect", "connect4"] },
+  { id: "dots", title: "نقاط ومربعات", maxPlayers: 4, mode: "ffa", queryTerms: ["نقاط", "مربعات", "dots"] },
+  { id: "wordguess", title: "خمن الكلمة", maxPlayers: 8, mode: "ffa", queryTerms: ["خمن الكلمة", "كلمة", "word"] },
+  { id: "numbersort", title: "ترتيب الأرقام", maxPlayers: 2, mode: "1vs1", queryTerms: ["ترتيب الارقام", "ترتيب", "ارقام", "numbers"] },
+  { id: "memory", title: "تطابق البطاقات", maxPlayers: 4, mode: "ffa", queryTerms: ["تطابق", "بطاقات", "ذاكرة", "memory"] },
+  { id: "find", title: "المتشابه", maxPlayers: 2, mode: "1vs1", queryTerms: ["المتشابه", "متشابه", "find", "spot"] },
+  { id: "numberguess", title: "خمن الرقم", maxPlayers: 2, mode: "1vs1", queryTerms: ["خمن الرقم", "رقم", "number"] },
 ];
 
 const GAME_BY_ID = new Map(MINIAPP_INLINE_GAMES.map((g) => [g.id, g]));
 const matchRooms = new Map();
+let expiryTimer = null;
 
 function normalizeText(raw) {
   return String(raw || "")
@@ -41,32 +44,72 @@ function matchesQuranQuery(rawQuery) {
 function filterMiniAppGames(rawQuery) {
   const query = normalizeText(rawQuery);
   if (!query) return MINIAPP_INLINE_GAMES;
-  const exact = MINIAPP_INLINE_GAMES.filter((g) =>
-    g.queryTerms.some((t) => normalizeText(t) === query) ||
-    normalizeText(g.title) === query ||
-    g.id === query
+  const exact = MINIAPP_INLINE_GAMES.filter(
+    (g) =>
+      g.queryTerms.some((t) => normalizeText(t) === query) ||
+      normalizeText(g.title) === query ||
+      g.id === query
   );
   if (exact.length > 0) return exact;
-  return MINIAPP_INLINE_GAMES.filter((g) =>
-    g.queryTerms.some((t) => {
-      const nt = normalizeText(t);
-      return nt.includes(query) || query.includes(nt);
-    }) ||
-    normalizeText(g.title).includes(query)
+  return MINIAPP_INLINE_GAMES.filter(
+    (g) =>
+      g.queryTerms.some((t) => {
+        const nt = normalizeText(t);
+        return nt.includes(query) || query.includes(nt);
+      }) || normalizeText(g.title).includes(query)
   );
 }
 
-function buildRoomKeyboard(gameId, roomId, creatorId = 0) {
+function isRoomExpired(room, now = Date.now()) {
+  if (!room || room.status !== "waiting") return false;
+  const expiresAt = Number(room.expiresAt || 0);
+  if (expiresAt > 0 && now >= expiresAt) return true;
+  const createdAt = Number(room.createdAt || 0);
+  if (createdAt > 0 && now - createdAt >= ROOM_WAIT_TIMEOUT_MS) return true;
+  return false;
+}
+
+function getParticipantsList(room) {
+  if (Array.isArray(room?.participants) && room.participants.length > 0) {
+    return room.participants;
+  }
+  const list = [];
+  if (room?.creatorId) {
+    list.push({ id: Number(room.creatorId), name: room.creatorName || "صاحب التحدي" });
+  }
+  if (room?.opponentId && Number(room.opponentId) !== Number(room.creatorId)) {
+    list.push({ id: Number(room.opponentId), name: room.opponentName || "لاعب" });
+  }
+  return list;
+}
+
+function buildRoomKeyboard(gameId, roomId, creatorId = 0, mode = "1vs1", maxPlayers = 2) {
   const safeCreator = Number.isFinite(Number(creatorId)) ? Math.max(0, Math.floor(Number(creatorId))) : 0;
+  const modeTag = mode === "2vs2" ? "2v2" : mode === "ffa" ? `f${maxPlayers}` : "1v1";
   return new InlineKeyboard()
-    .text("ادخل المباراة", `mg:j:${gameId}:${roomId}:${safeCreator}`)
+    .text("ادخل المباراة", `mg:j:${gameId}:${roomId}:${safeCreator}:${modeTag}`)
     .text("الغاء المباراة", `mg:c:${roomId}:${safeCreator}`);
 }
 
-function buildAcceptedKeyboard(botUsername, gameId, roomId) {
+function buildAcceptedKeyboard(botUsername, gameId, roomId, mode = "1vs1", maxPlayers = 2, showJoinMore = false, creatorId = 0) {
+  const uname = botUsername || DEFAULT_BOT_USERNAME;
+  const kb = new InlineKeyboard();
+  if (showJoinMore) {
+    const safeCreator = Number.isFinite(Number(creatorId)) ? Math.max(0, Math.floor(Number(creatorId))) : 0;
+    const modeTag = mode === "2vs2" ? "2v2" : mode === "ffa" ? `f${maxPlayers}` : "1v1";
+    kb.text("انضم للمباراة", `mg:j:${gameId}:${roomId}:${safeCreator}:${modeTag}`).row();
+  }
+  kb.url(
+    showJoinMore ? "دخول الغرفة الآن" : "ادخل المباراة",
+    `https://t.me/${uname}?startapp=m_${gameId}_${roomId}`
+  );
+  return kb;
+}
+
+function buildSpectateKeyboard(botUsername, gameId, roomId) {
   const uname = botUsername || DEFAULT_BOT_USERNAME;
   return new InlineKeyboard().url(
-    "ادخل المباراة",
+    "👁 مشاهدة المباراة",
     `https://t.me/${uname}?startapp=m_${gameId}_${roomId}`
   );
 }
@@ -83,19 +126,40 @@ export async function ensureInlineMatchesSchema() {
       opponent_name TEXT,
       status TEXT NOT NULL DEFAULT 'waiting',
       inline_message_id TEXT,
+      mode TEXT NOT NULL DEFAULT '1vs1',
+      max_players INTEGER NOT NULL DEFAULT 2,
+      participants JSONB NOT NULL DEFAULT '[]'::jsonb,
+      expires_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  await pool.query(`
+    ALTER TABLE miniapp_matches
+    ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT '1vs1',
+    ADD COLUMN IF NOT EXISTS max_players INTEGER NOT NULL DEFAULT 2,
+    ADD COLUMN IF NOT EXISTS participants JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ
+  `);
 }
 
 async function saveMatchRoom(room) {
+  if (!room.createdAt) room.createdAt = Date.now();
+  if (!room.expiresAt && room.status === "waiting") {
+    room.expiresAt = room.createdAt + ROOM_WAIT_TIMEOUT_MS;
+  }
+  room.maxPlayers = Math.max(2, Math.min(8, Number(room.maxPlayers || 2)));
+  room.mode = room.mode === "2vs2" || room.mode === "ffa" ? room.mode : "1vs1";
+  room.participants = getParticipantsList(room);
   matchRooms.set(room.roomId, room);
   if (!pool) return;
   try {
     await pool.query(
-      `INSERT INTO miniapp_matches (room_id, game_id, creator_id, creator_name, opponent_id, opponent_name, status, inline_message_id, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+      `INSERT INTO miniapp_matches (
+         room_id, game_id, creator_id, creator_name, opponent_id, opponent_name,
+         status, inline_message_id, mode, max_players, participants, expires_at, updated_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, NOW())
        ON CONFLICT (room_id) DO UPDATE
        SET creator_id = CASE WHEN miniapp_matches.creator_id = 0 AND EXCLUDED.creator_id <> 0 THEN EXCLUDED.creator_id ELSE miniapp_matches.creator_id END,
            creator_name = CASE WHEN miniapp_matches.creator_name = '' OR miniapp_matches.creator_name = 'صاحب التحدي' THEN EXCLUDED.creator_name ELSE miniapp_matches.creator_name END,
@@ -103,6 +167,10 @@ async function saveMatchRoom(room) {
            opponent_name = EXCLUDED.opponent_name,
            status = EXCLUDED.status,
            inline_message_id = COALESCE(EXCLUDED.inline_message_id, miniapp_matches.inline_message_id),
+           mode = COALESCE(EXCLUDED.mode, miniapp_matches.mode),
+           max_players = GREATEST(miniapp_matches.max_players, EXCLUDED.max_players),
+           participants = EXCLUDED.participants,
+           expires_at = COALESCE(EXCLUDED.expires_at, miniapp_matches.expires_at),
            updated_at = NOW()`,
       [
         room.roomId,
@@ -113,6 +181,10 @@ async function saveMatchRoom(room) {
         room.opponentName || null,
         room.status,
         room.inlineMessageId || null,
+        room.mode,
+        room.maxPlayers,
+        JSON.stringify(room.participants || []),
+        room.expiresAt ? new Date(room.expiresAt).toISOString() : null,
       ]
     );
   } catch (err) {
@@ -131,6 +203,10 @@ async function loadMatchRoom(roomId) {
     );
     const row = res.rows[0];
     if (!row) return null;
+    const createdAt = row.created_at ? new Date(row.created_at).getTime() : Date.now();
+    const expiresAt = row.expires_at
+      ? new Date(row.expires_at).getTime()
+      : createdAt + ROOM_WAIT_TIMEOUT_MS;
     const room = {
       roomId: row.room_id,
       gameId: row.game_id,
@@ -140,6 +216,11 @@ async function loadMatchRoom(roomId) {
       opponentName: row.opponent_name || null,
       status: row.status,
       inlineMessageId: row.inline_message_id || null,
+      mode: row.mode || "1vs1",
+      maxPlayers: Number(row.max_players || 2),
+      participants: Array.isArray(row.participants) ? row.participants : [],
+      createdAt,
+      expiresAt,
     };
     matchRooms.set(roomId, room);
     return room;
@@ -148,10 +229,90 @@ async function loadMatchRoom(roomId) {
   }
 }
 
+async function editInlineMessageExpired(bot, room) {
+  if (!bot?.api || !room?.inlineMessageId) return;
+  const gameTitle = GAME_BY_ID.get(room.gameId)?.title || "المباراة";
+  const text = `⌛ انتهت مهلة تحدي ${gameTitle}\n\nلم ينضم أي لاعب خلال 5 دقائق، لذا تم إغلاق الغرفة تلقائياً.`;
+  try {
+    await bot.api.editMessageCaptionInline(room.inlineMessageId, {
+      caption: text,
+      reply_markup: { inline_keyboard: [] },
+    });
+  } catch {
+    try {
+      await bot.api.editMessageTextInline(room.inlineMessageId, text, {
+        reply_markup: { inline_keyboard: [] },
+      });
+    } catch {}
+  }
+}
+
+export function startInlineMatchExpiryWatcher(bot) {
+  if (expiryTimer) clearInterval(expiryTimer);
+  expiryTimer = setInterval(async () => {
+    const now = Date.now();
+    const toExpire = [];
+    for (const room of matchRooms.values()) {
+      if (isRoomExpired(room, now)) {
+        toExpire.push(room);
+      }
+    }
+
+    if (pool) {
+      try {
+        const res = await pool.query(
+          `UPDATE miniapp_matches
+           SET status = 'expired', updated_at = NOW()
+           WHERE status = 'waiting'
+             AND (
+               (expires_at IS NOT NULL AND expires_at <= NOW())
+               OR (expires_at IS NULL AND created_at <= NOW() - INTERVAL '5 minutes')
+             )
+           RETURNING room_id, game_id, inline_message_id`
+        );
+        for (const row of res.rows) {
+          const existing = matchRooms.get(row.room_id);
+          if (existing) {
+            existing.status = "expired";
+            if (!toExpire.includes(existing)) toExpire.push(existing);
+          } else {
+            toExpire.push({
+              roomId: row.room_id,
+              gameId: row.game_id,
+              inlineMessageId: row.inline_message_id,
+              status: "expired",
+            });
+          }
+        }
+      } catch {}
+    }
+
+    for (const room of toExpire) {
+      room.status = "expired";
+      matchRooms.set(room.roomId, room);
+      await editInlineMessageExpired(bot, room);
+    }
+  }, 15000);
+  expiryTimer.unref?.();
+}
+
 export async function getMatchRoom(roomId) {
   const cleanId = String(roomId || "").trim();
   if (!/^[a-f0-9]{6,32}$/i.test(cleanId)) return null;
-  return loadMatchRoom(cleanId);
+  const room = await loadMatchRoom(cleanId);
+  if (room && isRoomExpired(room)) {
+    room.status = "expired";
+    await saveMatchRoom(room);
+  }
+  return room;
+}
+
+export async function markMatchRoomStatus(roomId, status) {
+  const room = await loadMatchRoom(roomId);
+  if (!room) return;
+  if (room.status === "expired" || room.status === "cancelled") return;
+  room.status = status;
+  await saveMatchRoom(room);
 }
 
 export async function handleInlineGamesQuery(ctx, quranGame = null) {
@@ -173,34 +334,45 @@ export async function handleInlineGamesQuery(ctx, quranGame = null) {
       [ctx.from?.first_name, ctx.from?.last_name].filter(Boolean).join(" ").trim() ||
       (ctx.from?.username ? `@${ctx.from.username}` : "لاعب");
 
-    for (const game of games) {
+    const buildCard = (game, mode, maxPlayers, labelSuffix = "") => {
       const roomId = randomBytes(5).toString("hex");
-      const caption = `🎮 تحدي ${game.title}\n\n${senderName} يتحدّاك في لعبة ${game.title}!\nاضغط «ادخل المباراة» لبدء اللعب.`;
-      const reply_markup = buildRoomKeyboard(game.id, roomId, senderId);
+      const playersDesc =
+        mode === "2vs2"
+          ? "فريقين (2vs2)"
+          : maxPlayers > 2
+            ? `حتى ${maxPlayers} لاعبين`
+            : "1 ضد 1";
+      const caption = `🎮 تحدي ${game.title}${labelSuffix}\n\n${senderName} يتحدّاك في ${game.title} (${playersDesc})!\n⏳ صلاحية الغرفة 5 دقائق.`;
+      const reply_markup = buildRoomKeyboard(game.id, roomId, senderId, mode, maxPlayers);
+      const resultId = `mg:${game.id}:${roomId}:${mode === "2vs2" ? "2v2" : mode === "ffa" ? `f${maxPlayers}` : "1v1"}`;
 
       if (hasHttpsCover) {
         const photoUrl = `${appUrl}/api/game-cover/${game.id}.png`;
-        results.push({
+        return {
           type: "photo",
-          id: `mg:${game.id}:${roomId}`,
+          id: resultId,
           photo_url: photoUrl,
           thumbnail_url: photoUrl,
-          title: game.title,
-          description: `تحدي صديقك في ${game.title}`,
+          title: `${game.title}${labelSuffix}`,
+          description: `${playersDesc} • صلاحية 5 دقائق`,
           caption,
           reply_markup,
-        });
-      } else {
-        results.push({
-          type: "article",
-          id: `mg:${game.id}:${roomId}`,
-          title: `🎮 ${game.title}`,
-          description: `تحدي صديقك في ${game.title}`,
-          input_message_content: {
-            message_text: caption,
-          },
-          reply_markup,
-        });
+        };
+      }
+      return {
+        type: "article",
+        id: resultId,
+        title: `🎮 ${game.title}${labelSuffix}`,
+        description: `${playersDesc} • صلاحية 5 دقائق`,
+        input_message_content: { message_text: caption },
+        reply_markup,
+      };
+    };
+
+    for (const game of games) {
+      results.push(buildCard(game, game.mode || "1vs1", game.maxPlayers || 2));
+      if (game.id === "pool") {
+        results.push(buildCard(game, "2vs2", 4, " (2vs2)"));
       }
     }
 
@@ -221,6 +393,15 @@ export async function handleInlineGamesQuery(ctx, quranGame = null) {
   }
 }
 
+function parseModeTag(tag, game) {
+  if (tag === "2v2") return { mode: "2vs2", maxPlayers: 4 };
+  if (typeof tag === "string" && /^f\d+$/.test(tag)) {
+    const n = Math.max(2, Math.min(8, Number(tag.slice(1))));
+    return { mode: "ffa", maxPlayers: n };
+  }
+  return { mode: game?.mode || "1vs1", maxPlayers: game?.maxPlayers || 2 };
+}
+
 export async function handleInlineGameChosen(ctx, quranGame = null) {
   const chosen = ctx.chosenInlineResult;
   if (!chosen?.result_id) return;
@@ -229,20 +410,33 @@ export async function handleInlineGameChosen(ctx, quranGame = null) {
     const parts = chosen.result_id.split(":");
     const gameId = parts[1];
     const roomId = parts[2];
-    if (!GAME_BY_ID.has(gameId) || !roomId) return;
+    const modeTag = parts[3] || "";
+    const game = GAME_BY_ID.get(gameId);
+    if (!game || !roomId) return;
+    const { mode, maxPlayers } = parseModeTag(modeTag, game);
+    const creatorId = Number(ctx.from?.id || 0);
     const creatorName =
       [ctx.from?.first_name, ctx.from?.last_name].filter(Boolean).join(" ").trim() ||
       (ctx.from?.username ? `@${ctx.from.username}` : "لاعب");
     const existing = await loadMatchRoom(roomId);
+    const now = Date.now();
+    const participants = existing?.participants?.length
+      ? existing.participants
+      : [{ id: creatorId, name: creatorName }];
     await saveMatchRoom({
       roomId,
       gameId,
-      creatorId: Number(ctx.from?.id || existing?.creatorId || 0),
+      creatorId: creatorId || existing?.creatorId || 0,
       creatorName,
       opponentId: existing?.opponentId || null,
       opponentName: existing?.opponentName || null,
       status: existing?.status || "waiting",
       inlineMessageId: chosen.inline_message_id || existing?.inlineMessageId || null,
+      mode,
+      maxPlayers,
+      participants,
+      createdAt: existing?.createdAt || now,
+      expiresAt: existing?.expiresAt || now + ROOM_WAIT_TIMEOUT_MS,
     });
     return;
   }
@@ -295,11 +489,15 @@ export async function handleMiniAppMatchCallback(ctx) {
       });
       return true;
     }
-    if (room?.status === "matched") {
+    if (room?.status === "matched" || room?.status === "playing") {
       await ctx.answerCallbackQuery({
-        text: "تم اكتمال المباراة بالفعل.",
+        text: "المباراة بدأت بالفعل.",
         show_alert: true,
       });
+      return true;
+    }
+    if (room?.status === "expired") {
+      await ctx.answerCallbackQuery({ text: "انتهت مهلة هذه الغرفة.", show_alert: true });
       return true;
     }
     if (room) {
@@ -315,11 +513,13 @@ export async function handleMiniAppMatchCallback(ctx) {
         opponentName: null,
         status: "cancelled",
         inlineMessageId: ctx.callbackQuery?.inline_message_id || null,
+        createdAt: Date.now(),
+        expiresAt: Date.now(),
       });
     }
     const gameTitle = GAME_BY_ID.get(room?.gameId)?.title || "المباراة";
     await ctx.answerCallbackQuery({ text: "تم إلغاء المباراة." });
-    await editCardText(`❌ تم إلغاء مباراة ${gameTitle}.`);
+    await editCardText(`❌ تم إلغاء مباراة ${gameTitle}.`, { inline_keyboard: [] });
     return true;
   }
 
@@ -327,13 +527,16 @@ export async function handleMiniAppMatchCallback(ctx) {
     const gameId = parts[2];
     const roomId = parts[3];
     const encodedCreatorId = action === "j" ? Number(parts[4] || 0) : 0;
+    const modeTag = action === "j" ? parts[5] || "" : "";
     const game = GAME_BY_ID.get(gameId);
     if (!game || !roomId) {
       await ctx.answerCallbackQuery({ text: "هذه المباراة غير متاحة.", show_alert: true });
       return true;
     }
 
+    const parsed = parseModeTag(modeTag, game);
     let room = await loadMatchRoom(roomId);
+    const now = Date.now();
     if (!room) {
       room = {
         roomId,
@@ -344,6 +547,13 @@ export async function handleMiniAppMatchCallback(ctx) {
         opponentName: null,
         status: "waiting",
         inlineMessageId: ctx.callbackQuery?.inline_message_id || null,
+        mode: parsed.mode,
+        maxPlayers: parsed.maxPlayers,
+        participants: encodedCreatorId
+          ? [{ id: encodedCreatorId, name: "صاحب التحدي" }]
+          : [],
+        createdAt: now,
+        expiresAt: now + ROOM_WAIT_TIMEOUT_MS,
       };
     } else if (!room.creatorId && encodedCreatorId) {
       room.creatorId = encodedCreatorId;
@@ -354,40 +564,90 @@ export async function handleMiniAppMatchCallback(ctx) {
       return true;
     }
 
-    const effectiveCreatorId = Number(room.creatorId || encodedCreatorId || 0);
-    if (effectiveCreatorId && effectiveCreatorId === clickerId) {
+    if (room.status === "expired" || isRoomExpired(room, now)) {
+      room.status = "expired";
+      await saveMatchRoom(room);
       await ctx.answerCallbackQuery({
-        text:
-          room.status === "matched"
-            ? "اكتملت المباراة! اضغط «ادخل المباراة» لبدء اللعب."
-            : "انتظر صديقك يضغط «ادخل المباراة» للبدء!",
+        text: "انتهت مهلة الغرفة (5 دقائق).",
+        show_alert: true,
+      });
+      await editCardText(
+        `⌛ انتهت مهلة تحدي ${game.title}\n\nلم ينضم أي لاعب خلال 5 دقائق، لذا تم إغلاق الغرفة تلقائياً.`,
+        { inline_keyboard: [] }
+      );
+      return true;
+    }
+
+    const participants = getParticipantsList(room);
+    const alreadyIn = participants.some((p) => Number(p.id) === clickerId);
+    const maxPlayers = Math.max(2, Number(room.maxPlayers || parsed.maxPlayers || 2));
+
+    if (alreadyIn) {
+      if (participants.length >= 2) {
+        await ctx.answerCallbackQuery({
+          text: "اكتملت الغرفة! اضغط زر الدخول لبدء اللعب.",
+          show_alert: true,
+        });
+      } else {
+        await ctx.answerCallbackQuery({
+          text: "انتظر صديقك يضغط «ادخل المباراة» للبدء!",
+          show_alert: true,
+        });
+      }
+      return true;
+    }
+
+    // Room already started or full -> allow opening in Spectator mode
+    if (room.status === "playing" || (room.status === "matched" && participants.length >= maxPlayers)) {
+      await ctx.answerCallbackQuery({
+        text: "المباراة بدأت! يمكنك الدخول كمتفرج.",
         show_alert: true,
       });
       return true;
     }
 
-    if (room.status === "matched" && room.opponentId && room.opponentId !== clickerId) {
-      await ctx.answerCallbackQuery({
-        text: "انضم لاعب آخر بالفعل إلى هذه المباراة.",
-        show_alert: true,
-      });
-      return true;
+    participants.push({ id: clickerId, name: clickerName });
+    room.participants = participants;
+    if (!room.opponentId && clickerId !== Number(room.creatorId)) {
+      room.opponentId = clickerId;
+      room.opponentName = clickerName;
     }
-
-    room.opponentId = clickerId;
-    room.opponentName = clickerName;
-    room.status = "matched";
+    room.status = participants.length >= maxPlayers ? "matched" : "waiting";
+    // Keep room valid while players join up to maxPlayers (reset to 5m once matched/waiting)
     room.inlineMessageId = ctx.callbackQuery?.inline_message_id || room.inlineMessageId || null;
     await saveMatchRoom(room);
 
-    await ctx.answerCallbackQuery({ text: `تم الدخول! اضغط «ادخل المباراة» لبدء ${game.title}.` });
-    await editCardText(
-      `✅ مباراة ${game.title} جاهزة!\n\n${room.creatorName} ضد ${room.opponentName}\nاضغط «ادخل المباراة» لبدء اللعب.`,
-      buildAcceptedKeyboard(botUsername, game.id, roomId)
-    );
+    const namesList = participants.map((p, idx) => `${idx + 1}. ${p.name}`).join("\n");
+    const isFull = participants.length >= maxPlayers;
+    const modeLabel =
+      room.mode === "2vs2"
+        ? " (2vs2)"
+        : maxPlayers > 2
+          ? ` (${participants.length}/${maxPlayers})`
+          : "";
+
+    if (isFull) {
+      await ctx.answerCallbackQuery({
+        text: `تم الدخول! اضغط «ادخل المباراة» لبدء ${game.title}.`,
+      });
+      await editCardText(
+        `✅ مباراة ${game.title}${modeLabel} جاهزة!\n\n${namesList}\n\nاضغط «ادخل المباراة» لبدء اللعب (والآخرون يمكنهم المشاهدة).`,
+        buildAcceptedKeyboard(botUsername, game.id, roomId, room.mode, maxPlayers, false, room.creatorId)
+      );
+    } else {
+      await ctx.answerCallbackQuery({
+        text: `انضممت بنجاح (${participants.length}/${maxPlayers})!`,
+      });
+      await editCardText(
+        `🎮 غرفة ${game.title}${modeLabel}\n\nاللاعبون:\n${namesList}\n\nيمكن لآخرين الانضمام أو يمكنك البدء عند دخول لاعبين على الأقل.`,
+        buildAcceptedKeyboard(botUsername, game.id, roomId, room.mode, maxPlayers, true, room.creatorId)
+      );
+    }
     return true;
   }
 
   await ctx.answerCallbackQuery();
   return true;
 }
+
+export { buildSpectateKeyboard };

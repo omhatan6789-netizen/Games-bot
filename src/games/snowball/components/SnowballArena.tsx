@@ -1496,8 +1496,8 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
         }`}
       />
 
-      {/* Glowing Cyan Vignette on Opponent/Bot Turn */}
-      {isOpponentTurnHighlight && (
+      {/* Glowing Cyan Vignette on Bot Turn only (disabled in online mode to avoid covering opponent screen) */}
+      {isOpponentTurnHighlight && mode !== 'online' && (
         <div
           className="pointer-events-none absolute inset-0 transition-opacity duration-300"
           style={{
