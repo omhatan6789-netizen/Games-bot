@@ -4,6 +4,7 @@ import { GameEndScreen } from "../../miniapp/GameEndScreen";
 import { useGameReward } from "../../miniapp/GameRewardContext";
 import { useOnlineMatch } from "../../miniapp/OnlineMatchContext";
 import { PlayerAvatar } from "../../miniapp/PlayerAvatar";
+import { PlayerBannerBg } from "../../miniapp/PlayerBannerBg";
 import { createSeededRng } from "../../miniapp/seededRng";
 import { SurrenderConfirmModal } from "../../miniapp/SurrenderConfirmModal";
 
@@ -216,51 +217,53 @@ export function NumberSortGame({
 
         {/* Compact Race bars with Telegram avatars */}
         <div className="loki-wood-panel space-y-2 rounded-2xl p-2.5">
-          <div className={`relative flex items-center gap-2 overflow-hidden rounded-xl ${customBanner ? "p-1.5" : ""}`}>
-            {customBanner && (
+          {(() => {
+            const myBanner = online.isSpectator
+              ? online.me?.bannerUrl || null
+              : (isOnline ? online.me?.bannerUrl : null) || customBanner;
+            const oppBanner = isOnline ? online.opponent?.bannerUrl || null : null;
+            return (
               <>
-                <img
-                  src={customBanner}
-                  alt=""
-                  className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
-                />
-                <div className="pointer-events-none absolute inset-0 bg-[#1a0f08]/58" aria-hidden="true" />
-              </>
-            )}
-            <PlayerAvatar name={playerName} photoUrl={playerAvatar} frameId={playerFrameId} size="xs" className="relative z-10" />
-            <div className="relative z-10 min-w-0 flex-1 space-y-1">
-              <div className="flex justify-between gap-2 text-[11px] font-extrabold">
-                <span className="truncate drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{playerName || "انت"}</span>
-                <span className="shrink-0 text-[#f2cb8b] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">
-                  {myProgress}/{goal} · {moves} حركة
-                </span>
-              </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-[#1a0f08]/85">
-                <div
-                  className="h-full rounded-full bg-gradient-to-l from-[#e5be79] to-[#bd8c4f] transition-all"
-                  style={{ width: `${(myProgress / goal) * 100}%` }}
-                />
-              </div>
-            </div>
-          </div>
+                <div className={`relative flex items-center gap-2 overflow-hidden rounded-xl ${myBanner ? "p-1.5" : ""}`}>
+                  <PlayerBannerBg src={myBanner} className="opacity-100" overlayClassName="bg-[#1a0f08]/58" />
+                  <PlayerAvatar name={playerName} photoUrl={playerAvatar} frameId={playerFrameId} size="xs" className="relative z-10" />
+                  <div className="relative z-10 min-w-0 flex-1 space-y-1">
+                    <div className="flex justify-between gap-2 text-[11px] font-extrabold">
+                      <span className="truncate drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{playerName || "انت"}</span>
+                      <span className="shrink-0 text-[#f2cb8b] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">
+                        {myProgress}/{goal} · {moves} حركة
+                      </span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-[#1a0f08]/85">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-l from-[#e5be79] to-[#bd8c4f] transition-all"
+                        style={{ width: `${(myProgress / goal) * 100}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
 
-          <div className="flex items-center gap-2">
-            <PlayerAvatar name={oppName} photoUrl={oppAvatar} frameId={oppFrameId} isBot={!isOnline} size="xs" />
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex justify-between gap-2 text-[11px] font-extrabold">
-                <span className="truncate">{oppName}</span>
-                <span className="shrink-0 text-[#eb7f70] tabular-nums">
-                  {botProgress}/{goal}
-                </span>
-              </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-[#1a0f08]">
-                <div
-                  className="h-full rounded-full bg-gradient-to-l from-[#e0604f] to-[#a92e22] transition-all"
-                  style={{ width: `${(botProgress / goal) * 100}%` }}
-                />
-              </div>
-            </div>
-          </div>
+                <div className={`relative flex items-center gap-2 overflow-hidden rounded-xl ${oppBanner ? "p-1.5" : ""}`}>
+                  <PlayerBannerBg src={oppBanner} className="opacity-100" overlayClassName="bg-[#1a0f08]/58" />
+                  <PlayerAvatar name={oppName} photoUrl={oppAvatar} frameId={oppFrameId} isBot={!isOnline} size="xs" className="relative z-10" />
+                  <div className="relative z-10 min-w-0 flex-1 space-y-1">
+                    <div className="flex justify-between gap-2 text-[11px] font-extrabold">
+                      <span className="truncate drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{oppName}</span>
+                      <span className="shrink-0 text-[#eb7f70] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">
+                        {botProgress}/{goal}
+                      </span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-[#1a0f08]/85">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-l from-[#e0604f] to-[#a92e22] transition-all"
+                        style={{ width: `${(botProgress / goal) * 100}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
         </div>
       </div>
 

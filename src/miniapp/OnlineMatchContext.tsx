@@ -15,6 +15,7 @@ export interface OnlinePlayerMeta {
   id: string;
   name: string;
   photoUrl: string | null;
+  bannerUrl?: string | null;
   frameId: string | null;
   discId: string | null;
   cueId: string;

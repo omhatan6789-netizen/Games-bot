@@ -264,3 +264,52 @@ export async function getWinLeaderboard({
 
   return { gameId: normalizedGameId, leaderboard, me };
 }
+
+const RESET_META_KEY = "leaderboard_reset_at";
+
+export async function getLeaderboardResetAt() {
+  if (!pool) return null;
+  try {
+    const res = await pool.query(
+      `SELECT value FROM miniapp_meta WHERE key = $1 LIMIT 1`,
+      [RESET_META_KEY]
+    );
+    return res.rows[0]?.value || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function resetAllWinPoints() {
+  if (!(await ensureReady())) {
+    return { ok: false, error: "قاعدة البيانات غير متصلة حالياً." };
+  }
+  const resetAt = new Date().toISOString();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const del = await client.query(`DELETE FROM miniapp_game_wins`);
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS miniapp_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await client.query(
+      `INSERT INTO miniapp_meta (key, value, updated_at)
+       VALUES ($1, $2, NOW())
+       ON CONFLICT (key) DO UPDATE
+       SET value = EXCLUDED.value, updated_at = NOW()`,
+      [RESET_META_KEY, resetAt]
+    );
+    await client.query("COMMIT");
+    return { ok: true, deletedRows: del.rowCount || 0, resetAt };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("[WIN-POINTS] resetAllWinPoints failed:", err?.message || err);
+    return { ok: false, error: "تعذّر تصفير التوب حالياً." };
+  } finally {
+    client.release();
+  }
+}

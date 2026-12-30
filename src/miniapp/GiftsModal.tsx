@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Gift, Loader2, X } from "lucide-react";
+import { Film, Gift, Loader2, X } from "lucide-react";
 import { POOL_CUES } from "../games/pool/game/poolCues";
 import { CuePreview } from "./CuePreview";
 import { PlayerAvatar } from "./PlayerAvatar";
@@ -137,14 +137,22 @@ export function GiftsModal({ open, user, onClose }: GiftsModalProps) {
                     ? "إطار أفاتار"
                     : gift.kind === "disc"
                       ? "قرص كونكت فور"
-                      : "عصا بلياردو";
+                      : gift.kind === "media"
+                        ? "اشتراك الخلفيات والفيديو"
+                        : "عصا بلياردو";
 
                 return (
                   <div
                     key={gift.id}
                     className="flex items-center gap-3 rounded-2xl border border-violet-200/75 bg-violet-50/60 p-3 dark:border-[#32265e] dark:bg-[#120d26]"
                   >
-                    <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-b from-[#231947] to-[#120d26] p-1 ring-1 ring-white/10">
+                    <div
+                      className={`flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl p-1 ring-1 ring-white/10 ${
+                        gift.kind === "media"
+                          ? "bg-gradient-to-br from-violet-600 via-purple-700 to-fuchsia-600"
+                          : "bg-gradient-to-b from-[#231947] to-[#120d26]"
+                      }`}
+                    >
                       {frame ? (
                         <PlayerAvatar
                           name={user?.first_name || "أنت"}
@@ -159,6 +167,8 @@ export function GiftsModal({ open, user, onClose }: GiftsModalProps) {
                           alt={disc.name}
                           className="h-12 w-12 rounded-full object-cover shadow-md"
                         />
+                      ) : gift.kind === "media" ? (
+                        <Film className="h-7 w-7 text-amber-200" />
                       ) : cue ? (
                         <div className="flex w-full items-center justify-center px-1">
                           <CuePreview cue={cue} size="sm" />

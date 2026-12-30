@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Clock,
   Coins,
+  Film,
   Flame,
   Gift,
   Loader2,
@@ -48,14 +49,22 @@ interface ShopViewProps {
   onBuyCue: (cue: PoolCueSpec) => boolean;
   onEquipCue: (cueId: string) => void;
   onOpenBuyCoins: () => void;
+  onUnlockMedia?: () => Promise<boolean>;
   onWalletUpdated?: (wallet: WalletState) => void;
   onToast: (msg: string) => void;
 }
+
+const MEDIA_PACKAGE_ITEM = {
+  id: "media_unlock" as const,
+  name: "حزمة الخلفيات والفيديو",
+  price: 70,
+};
 
 type SelectedItem =
   | { kind: "frame"; item: ShopFrameItem }
   | { kind: "disc"; item: ShopDiscItem }
   | { kind: "cue"; item: PoolCueSpec }
+  | { kind: "media"; item: typeof MEDIA_PACKAGE_ITEM }
   | null;
 
 const SHOP_POOL_CUES: PoolCueSpec[] = POOL_CUES.filter((c) => c.id !== "basic");
@@ -68,7 +77,7 @@ const CATEGORIES: Array<{ id: ShopCategory; label: string }> = [
 ];
 
 async function buildGiftPreviewDataUrl(selected: SelectedItem): Promise<string | null> {
-  if (!selected) return null;
+  if (!selected || selected.kind === "media") return null;
   try {
     if (selected.kind === "cue") {
       const spriteUrl = POOL_CUE_SPRITE_URLS[selected.item.id];
@@ -400,6 +409,7 @@ export function ShopView({
   onBuyCue,
   onEquipCue,
   onOpenBuyCoins,
+  onUnlockMedia,
   onWalletUpdated,
   onToast,
 }: ShopViewProps) {
@@ -410,6 +420,8 @@ export function ShopView({
   const [giftLookingUp, setGiftLookingUp] = useState(false);
   const [giftSending, setGiftSending] = useState(false);
   const [giftError, setGiftError] = useState<string | null>(null);
+  const [giftBlockedReason, setGiftBlockedReason] = useState<string | null>(null);
+  const [mediaUnlocking, setMediaUnlocking] = useState(false);
   const [giftRecipient, setGiftRecipient] = useState<{
     userId: string;
     name: string;
@@ -450,6 +462,7 @@ export function ShopView({
     setGiftQuery("");
     setGiftRecipient(null);
     setGiftError(null);
+    setGiftBlockedReason(null);
     setGiftLookingUp(false);
     setGiftSending(false);
   };
@@ -466,17 +479,25 @@ export function ShopView({
       return;
     }
     setGiftError(null);
+    setGiftBlockedReason(null);
     setGiftRecipient(null);
     setGiftLookingUp(true);
     try {
       const res = await fetch("/api/miniapp/gift/lookup", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ initData, query: q }),
+        body: JSON.stringify({
+          initData,
+          query: q,
+          kind: selected?.kind || undefined,
+          itemId: selected?.item.id || undefined,
+        }),
       });
       const data = (await res.json().catch(() => null)) as {
         ok?: boolean;
         error?: string;
+        alreadyOwned?: boolean;
+        alreadyOwnedMessage?: string | null;
         recipient?: { userId: string; name: string; username: string | null; photoUrl: string | null };
       } | null;
       if (!res.ok || !data?.ok || !data.recipient) {
@@ -488,6 +509,11 @@ export function ShopView({
         return;
       }
       setGiftRecipient(data.recipient);
+      if (data.alreadyOwned) {
+        setGiftBlockedReason(
+          data.alreadyOwnedMessage || `${data.recipient.name} معه هذا الغرض بالفعل.`
+        );
+      }
     } catch {
       setGiftError("تعذّر الاتصال بالسيرفر حالياً.");
     } finally {
@@ -496,7 +522,7 @@ export function ShopView({
   };
 
   const handleConfirmGift = async () => {
-    if (!selected || !giftRecipient || giftSending) return;
+    if (!selected || !giftRecipient || giftSending || giftBlockedReason) return;
     const initData = window.Telegram?.WebApp?.initData || "";
     if (!initData) {
       setGiftError("يرجى فتح المتجر من داخل تيليجرام.");
@@ -522,10 +548,16 @@ export function ShopView({
       const data = (await res.json().catch(() => null)) as {
         ok?: boolean;
         error?: string;
+        alreadyOwned?: boolean;
         wallet?: WalletState;
       } | null;
       if (!res.ok || !data?.ok) {
-        setGiftError(data?.error || "تعذّر إرسال الهدية.");
+        const msg = data?.error || "تعذّر إرسال الهدية.";
+        if (data?.alreadyOwned || res.status === 409) {
+          setGiftBlockedReason(msg);
+        } else {
+          setGiftError(msg);
+        }
         return;
       }
       if (data.wallet && onWalletUpdated) onWalletUpdated(data.wallet);
@@ -538,8 +570,24 @@ export function ShopView({
     }
   };
 
-  const handleConfirmPurchase = () => {
+  const handleConfirmPurchase = async () => {
     if (!selected) return;
+    if (selected.kind === "media") {
+      if (shopState.mediaUnlocked || isInfinite) {
+        onToast("الحزمة مفعّلة لديك بالفعل مدى الحياة!");
+        closeModal();
+        return;
+      }
+      if (!onUnlockMedia || mediaUnlocking) return;
+      setMediaUnlocking(true);
+      try {
+        const ok = await onUnlockMedia();
+        if (ok) closeModal();
+      } finally {
+        setMediaUnlocking(false);
+      }
+      return;
+    }
     if (selected.kind === "frame") {
       const f = selected.item;
       if (shopState.ownedFrames.includes(f.id)) {
@@ -691,6 +739,73 @@ export function ShopView({
           );
         })}
       </div>
+
+      {/* Media & Backgrounds Lifetime Subscription Card */}
+      {category === "all" && (
+        <section className="rounded-3xl border border-violet-300/60 bg-gradient-to-l from-violet-600/95 via-purple-600/95 to-fuchsia-600/95 p-4 text-white shadow-lg shadow-purple-950/30">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/25 backdrop-blur-xs">
+              <Film className="h-7 w-7 text-amber-200" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <h3 className="truncate text-base font-black">
+                  حزمة الخلفيات والفيديو
+                </h3>
+                {(shopState.mediaUnlocked || isInfinite) && (
+                  <span className="shrink-0 rounded-full bg-emerald-400/90 px-2 py-0.5 text-[10px] font-black text-emerald-950">
+                    مفعّلة
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-[11px] font-semibold text-white/85">
+                إضافة الخلفيات والصور المتحركة (GIF) والفيديو للأبد — تُدفع مرة واحدة فقط
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-3.5 flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setGiftMode(false);
+                setGiftError(null);
+                setGiftBlockedReason(null);
+                setGiftRecipient(null);
+                setSelected({ kind: "media", item: MEDIA_PACKAGE_ITEM });
+              }}
+              className="flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-2xl bg-amber-300 text-xs font-black text-amber-950 transition hover:bg-amber-200 active:scale-[0.98]"
+            >
+              {shopState.mediaUnlocked || isInfinite ? (
+                <>
+                  <Check className="h-4 w-4 stroke-[3]" />
+                  <span>مفعّلة لحسابك</span>
+                </>
+              ) : (
+                <>
+                  <Coins className="h-4 w-4" />
+                  <span className="tabular-nums">تفعيل بـ {MEDIA_PACKAGE_ITEM.price}</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setGiftMode(true);
+                setGiftError(null);
+                setGiftBlockedReason(null);
+                setGiftRecipient(null);
+                setSelected({ kind: "media", item: MEDIA_PACKAGE_ITEM });
+              }}
+              className="flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-2xl bg-white/20 px-4 text-xs font-black text-white ring-1 ring-white/30 transition hover:bg-white/30 active:scale-[0.98]"
+            >
+              <Gift className="h-4 w-4" />
+              <span>إهداء لصديق</span>
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Frames Horizontal Carousel */}
       {showFrames && (
@@ -917,7 +1032,9 @@ export function ShopView({
                     ? "إطار أفاتار"
                     : selected.kind === "disc"
                       ? "قرص كونكت فور"
-                      : "عصا بلياردو"}
+                      : selected.kind === "media"
+                        ? "اشتراك مدى الحياة"
+                        : "عصا بلياردو"}
               </span>
               <button
                 type="button"
@@ -931,7 +1048,11 @@ export function ShopView({
 
             <div
               className={`mt-4 flex flex-col items-center justify-center rounded-3xl p-5 ring-1 ring-white/15 ${
-                selected.kind === "cue" ? "" : `bg-gradient-to-b ${selected.item.bgClass}`
+                selected.kind === "cue"
+                  ? ""
+                  : selected.kind === "media"
+                    ? "bg-gradient-to-br from-violet-600 via-purple-700 to-fuchsia-600"
+                    : `bg-gradient-to-b ${selected.item.bgClass}`
               }`}
               style={
                 selected.kind === "cue"
@@ -957,6 +1078,10 @@ export function ShopView({
                   alt={selected.item.name}
                   className="h-32 w-32 rounded-full object-cover shadow-2xl shadow-black/50"
                 />
+              ) : selected.kind === "media" ? (
+                <div className="flex h-28 w-28 items-center justify-center rounded-3xl bg-white/15 ring-1 ring-white/30">
+                  <Film className="h-14 w-14 text-amber-200" />
+                </div>
               ) : (
                 <div className="flex h-28 w-full items-center justify-center">
                   <CuePreview cue={selected.item} size="lg" />
@@ -965,6 +1090,11 @@ export function ShopView({
               <h3 className="mt-4 text-xl font-black text-white">
                 {selected.kind === "cue" ? selected.item.nameAr : selected.item.name}
               </h3>
+              {selected.kind === "media" && (
+                <p className="mt-1.5 text-center text-xs font-semibold text-white/85">
+                  يدعم الخلفيات والصور المتحركة (GIF) والفيديو حتى 20 ثانية — دفع لمرة واحدة فقط
+                </p>
+              )}
             </div>
 
             <div className="mt-4 flex items-center justify-between rounded-2xl bg-violet-50 px-4 py-3 text-sm font-bold dark:bg-[#120d26]">
@@ -981,13 +1111,17 @@ export function ShopView({
                   ? shopState.ownedFrames.includes(selected.item.id)
                   : selected.kind === "disc"
                     ? shopState.ownedDiscs.includes(selected.item.id)
-                    : ownedCues.includes(selected.item.id);
+                    : selected.kind === "media"
+                      ? Boolean(shopState.mediaUnlocked || isInfinite)
+                      : ownedCues.includes(selected.item.id);
               const equipped =
                 selected.kind === "frame"
                   ? shopState.equippedFrameId === selected.item.id
                   : selected.kind === "disc"
                     ? shopState.equippedDiscId === selected.item.id
-                    : shopState.equippedCueId === selected.item.id;
+                    : selected.kind === "media"
+                      ? Boolean(shopState.mediaUnlocked || isInfinite)
+                      : shopState.equippedCueId === selected.item.id;
               const canAfford = isInfinite || shopState.coins >= selected.item.price;
 
               if (giftMode) {
@@ -1001,6 +1135,7 @@ export function ShopView({
                           setGiftQuery(e.target.value);
                           setGiftRecipient(null);
                           setGiftError(null);
+                          setGiftBlockedReason(null);
                         }}
                         onKeyDown={(e) => {
                           if (e.key === "Enter") void handleGiftLookup();
@@ -1030,7 +1165,13 @@ export function ShopView({
                     )}
 
                     {giftRecipient && (
-                      <div className="flex items-center gap-3 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 p-3">
+                      <div
+                        className={`flex items-center gap-3 rounded-2xl border p-3 ${
+                          giftBlockedReason
+                            ? "border-rose-400/50 bg-rose-500/10"
+                            : "border-emerald-400/40 bg-emerald-500/10"
+                        }`}
+                      >
                         <PlayerAvatar
                           name={giftRecipient.name}
                           photoUrl={giftRecipient.photoUrl}
@@ -1040,11 +1181,24 @@ export function ShopView({
                           <p className="truncate text-sm font-black text-slate-900 dark:text-white">
                             {giftRecipient.name}
                           </p>
-                          <p className="truncate text-xs font-bold text-emerald-700 dark:text-emerald-300" dir="ltr">
+                          <p
+                            className={`truncate text-xs font-bold ${
+                              giftBlockedReason
+                                ? "text-rose-600 dark:text-rose-300"
+                                : "text-emerald-700 dark:text-emerald-300"
+                            }`}
+                            dir="ltr"
+                          >
                             {giftRecipient.username ? `@${giftRecipient.username} · ` : ""}ID: {giftRecipient.userId}
                           </p>
                         </div>
                       </div>
+                    )}
+
+                    {giftBlockedReason && (
+                      <p className="rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 py-2.5 text-center text-xs font-black text-rose-600 dark:text-rose-300">
+                        ⚠️ {giftBlockedReason}
+                      </p>
                     )}
 
                     <div className="flex gap-2">
@@ -1053,6 +1207,7 @@ export function ShopView({
                         onClick={() => {
                           setGiftMode(false);
                           setGiftError(null);
+                          setGiftBlockedReason(null);
                         }}
                         className="flex h-12 cursor-pointer items-center justify-center rounded-2xl border border-violet-200 bg-violet-50 px-4 text-sm font-extrabold text-slate-700 transition hover:bg-violet-100 dark:border-[#3c2d73] dark:bg-[#231947] dark:text-violet-100"
                       >
@@ -1061,7 +1216,7 @@ export function ShopView({
                       <button
                         type="button"
                         onClick={() => void handleConfirmGift()}
-                        disabled={!giftRecipient || !canAfford || giftSending}
+                        disabled={!giftRecipient || !canAfford || giftSending || Boolean(giftBlockedReason)}
                         className="flex h-12 flex-1 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-fuchsia-500 to-violet-600 text-sm font-black text-white shadow-md transition hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {giftSending ? (
@@ -1070,11 +1225,13 @@ export function ShopView({
                           <Gift className="h-4 w-4" />
                         )}
                         <span>
-                          {!canAfford
-                            ? "الرصيد غير كافٍ"
-                            : isInfinite
-                              ? "تأكيد الإهداء"
-                              : `تأكيد الإهداء (${selected.item.price})`}
+                          {giftBlockedReason
+                            ? "يمتلك هذا الغرض بالفعل"
+                            : !canAfford
+                              ? "الرصيد غير كافٍ"
+                              : isInfinite
+                                ? "تأكيد الإهداء"
+                                : `تأكيد الإهداء (${selected.item.price})`}
                         </span>
                       </button>
                     </div>
@@ -1086,8 +1243,12 @@ export function ShopView({
                 <div className="mt-4 flex gap-2">
                   <button
                     type="button"
-                    onClick={handleConfirmPurchase}
-                    disabled={!owned && !canAfford}
+                    onClick={() => void handleConfirmPurchase()}
+                    disabled={
+                      selected.kind === "media"
+                        ? owned || !canAfford || mediaUnlocking
+                        : !owned && !canAfford
+                    }
                     className={`flex h-13 flex-1 cursor-pointer items-center justify-center gap-2 rounded-2xl text-base font-black transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
                       equipped
                         ? "bg-slate-200 text-slate-800 dark:bg-[#2a1f52] dark:text-violet-100"
@@ -1096,7 +1257,11 @@ export function ShopView({
                           : "bg-gradient-to-l from-amber-300 via-amber-400 to-yellow-300 text-amber-950 hover:brightness-105"
                     }`}
                   >
-                    {equipped ? (
+                    {mediaUnlocking && selected.kind === "media" ? (
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                    ) : selected.kind === "media" && owned ? (
+                      "مفعّلة لحسابك مدى الحياة"
+                    ) : equipped ? (
                       "إزالة التفعيل"
                     ) : owned ? (
                       "تفعيل الآن"
@@ -1118,6 +1283,7 @@ export function ShopView({
                       onClick={() => {
                         setGiftMode(true);
                         setGiftError(null);
+                        setGiftBlockedReason(null);
                         setGiftRecipient(null);
                       }}
                       disabled={!canAfford}

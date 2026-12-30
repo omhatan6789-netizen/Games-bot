@@ -4,6 +4,7 @@ import { GameEndScreen } from "../../miniapp/GameEndScreen";
 import { useGameReward } from "../../miniapp/GameRewardContext";
 import { useOnlineMatch } from "../../miniapp/OnlineMatchContext";
 import { PlayerAvatar } from "../../miniapp/PlayerAvatar";
+import { PlayerBannerBg } from "../../miniapp/PlayerBannerBg";
 import { SurrenderConfirmModal } from "../../miniapp/SurrenderConfirmModal";
 import { getDiscById } from "../../miniapp/shopCatalog";
 
@@ -644,29 +645,49 @@ export function Connect4Game({
         />
       )}
 
-      {/* Top-right Bot Info (matching video: timer • name • blue dot • avatar) */}
+      {/* Top-right Opponent Info (with online custom background visible to everyone) */}
       <header
         className={`absolute left-1/2 top-4 z-20 flex w-[calc(100%-2rem)] max-w-[420px] -translate-x-1/2 items-center justify-end gap-2.5 transition-all duration-500 ${
           isOver ? "pointer-events-none -translate-y-4 opacity-0" : "opacity-100"
         }`}
       >
-        {turn === 2 && !isOver && (
-          <span className="mr-auto text-[18px] font-black text-[#2a1d12] tabular-nums">
-            {timeLeft}
-          </span>
-        )}
-        <span className="max-w-[140px] truncate text-[14px] font-extrabold text-[#2a1d12]">
-          {oppName}
-        </span>
-        <span className="h-3 w-3 shrink-0 rounded-full bg-[#24509a] shadow-inner ring-1 ring-black/20" />
-        <PlayerAvatar
-          name={oppName}
-          photoUrl={oppAvatar}
-          frameId={oppFrameId}
-          isBot={!isOnline}
-          size="sm"
-          className="ring-2 ring-white/80 shadow-md"
-        />
+        {(() => {
+          const oppBanner = isOnline ? online.opponent?.bannerUrl || null : null;
+          return (
+            <div
+              className={`relative flex min-w-0 items-center gap-2 overflow-hidden rounded-2xl transition-all ${
+                oppBanner ? "border border-[#d7ab71]/50 px-2.5 py-1 shadow-md" : ""
+              }`}
+            >
+              <PlayerBannerBg src={oppBanner} className="opacity-100" overlayClassName="bg-[#1a0f08]/55" />
+              {turn === 2 && !isOver && (
+                <span
+                  className={`relative z-10 text-[18px] font-black tabular-nums ${
+                    oppBanner ? "text-[#ffe3a3] drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" : "text-[#2a1d12]"
+                  }`}
+                >
+                  {timeLeft}
+                </span>
+              )}
+              <span
+                className={`relative z-10 max-w-[140px] truncate text-[14px] font-extrabold ${
+                  oppBanner ? "text-[#fff4e3] drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" : "text-[#2a1d12]"
+                }`}
+              >
+                {oppName}
+              </span>
+              <span className="relative z-10 h-3 w-3 shrink-0 rounded-full bg-[#24509a] shadow-inner ring-1 ring-black/20" />
+              <PlayerAvatar
+                name={oppName}
+                photoUrl={oppAvatar}
+                frameId={oppFrameId}
+                isBot={!isOnline}
+                size="sm"
+                className="relative z-10 ring-2 ring-white/80 shadow-md"
+              />
+            </div>
+          );
+        })()}
       </header>
 
       {/* Main Wooden Rack + Draggable Floating Disc */}
@@ -922,51 +943,46 @@ export function Connect4Game({
           </button>
         </div>
 
-        <div
-          className={`relative flex min-w-0 items-center gap-2 overflow-hidden rounded-2xl transition-all ${
-            customBanner
-              ? "border border-[#d7ab71]/50 px-2.5 py-1 shadow-md"
-              : ""
-          }`}
-        >
-          {customBanner && (
-            <>
-              <img
-                src={customBanner}
-                alt=""
-                className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-[#1a0f08]/55"
-              />
-            </>
-          )}
-          {turn === 1 && !isOver && (
-            <span
-              className={`relative z-10 text-[18px] font-black tabular-nums ${
-                customBanner ? "text-[#ffe3a3] drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" : "text-[#2a1d12]"
+        {(() => {
+          const myBanner = online.isSpectator
+            ? online.me?.bannerUrl || null
+            : (isOnline ? online.me?.bannerUrl : null) || customBanner;
+          return (
+            <div
+              className={`relative flex min-w-0 items-center gap-2 overflow-hidden rounded-2xl transition-all ${
+                myBanner
+                  ? "border border-[#d7ab71]/50 px-2.5 py-1 shadow-md"
+                  : ""
               }`}
             >
-              {timeLeft}
-            </span>
-          )}
-          <span className="relative z-10 h-3 w-3 shrink-0 rounded-full bg-[#c03227] shadow-inner ring-1 ring-black/20" />
-          <span
-            className={`relative z-10 max-w-[120px] truncate text-[14px] font-extrabold ${
-              customBanner ? "text-[#fff4e3] drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" : "text-[#2a1d12]"
-            }`}
-          >
-            {playerName || "انت"}
-          </span>
-          <PlayerAvatar
-            name={playerName}
-            photoUrl={playerAvatar}
-            frameId={playerFrameId}
-            size="sm"
-            className="relative z-10 ring-2 ring-white/80 shadow-md"
-          />
-        </div>
+              <PlayerBannerBg src={myBanner} className="opacity-100" overlayClassName="bg-[#1a0f08]/55" />
+              {turn === 1 && !isOver && (
+                <span
+                  className={`relative z-10 text-[18px] font-black tabular-nums ${
+                    myBanner ? "text-[#ffe3a3] drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" : "text-[#2a1d12]"
+                  }`}
+                >
+                  {timeLeft}
+                </span>
+              )}
+              <span className="relative z-10 h-3 w-3 shrink-0 rounded-full bg-[#c03227] shadow-inner ring-1 ring-black/20" />
+              <span
+                className={`relative z-10 max-w-[120px] truncate text-[14px] font-extrabold ${
+                  myBanner ? "text-[#fff4e3] drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]" : "text-[#2a1d12]"
+                }`}
+              >
+                {playerName || "انت"}
+              </span>
+              <PlayerAvatar
+                name={playerName}
+                photoUrl={playerAvatar}
+                frameId={playerFrameId}
+                size="sm"
+                className="relative z-10 ring-2 ring-white/80 shadow-md"
+              />
+            </div>
+          );
+        })()}
       </footer>
 
       <SurrenderConfirmModal

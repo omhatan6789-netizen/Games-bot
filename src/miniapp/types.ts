@@ -37,7 +37,7 @@ export interface GiftEntry {
   senderId: string;
   senderName: string;
   senderUsername: string | null;
-  kind: "frame" | "disc" | "cue";
+  kind: "frame" | "disc" | "cue" | "media";
   itemId: string;
   itemName: string;
   price: number;
@@ -46,7 +46,7 @@ export interface GiftEntry {
 
 export interface TaskItem {
   id: string;
-  kind: "channel" | "game";
+  kind: "channel" | "game" | "bot";
   title: string;
   target: string;
   targetUrl: string | null;
@@ -78,6 +78,7 @@ export interface MiniAppBootstrap {
   botPhotoUrl: string | null;
   databaseConnected: boolean;
   leaderboard: LeaderboardEntry[];
+  leaderboardResetAt?: string | null;
   me: { points: number; balance: number; rank: number | null } | null;
   wallet?: WalletState | null;
   profile?: ProfileState | null;
@@ -88,6 +89,7 @@ export interface LeaderboardResponse {
   gameId: string;
   databaseConnected: boolean;
   leaderboard: LeaderboardEntry[];
+  leaderboardResetAt?: string | null;
   me: { points: number; rank: number | null } | null;
 }
 

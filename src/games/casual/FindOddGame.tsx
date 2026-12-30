@@ -4,6 +4,7 @@ import { GameEndScreen } from "../../miniapp/GameEndScreen";
 import { useGameReward } from "../../miniapp/GameRewardContext";
 import { useOnlineMatch } from "../../miniapp/OnlineMatchContext";
 import { PlayerAvatar } from "../../miniapp/PlayerAvatar";
+import { PlayerBannerBg } from "../../miniapp/PlayerBannerBg";
 import { createSeededRng, seededShuffle } from "../../miniapp/seededRng";
 import { SurrenderConfirmModal } from "../../miniapp/SurrenderConfirmModal";
 import { FIND_SYMBOLS } from "./findSymbols";
@@ -318,16 +319,15 @@ export function FindOddGame({
 
         <div className="grid grid-cols-2 gap-2">
           <div className="relative flex min-w-0 items-center justify-between gap-1.5 overflow-hidden rounded-xl border border-[#d7ab71]/50 bg-[#2f1e12]/90 px-2 py-1.5">
-            {customBanner && (
-              <>
-                <img
-                  src={customBanner}
-                  alt=""
-                  className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
-                />
-                <div className="pointer-events-none absolute inset-0 bg-[#1a0f08]/58" aria-hidden="true" />
-              </>
-            )}
+            <PlayerBannerBg
+              src={
+                online.isSpectator
+                  ? online.me?.bannerUrl || null
+                  : (isOnline ? online.me?.bannerUrl : null) || customBanner
+              }
+              className="opacity-100"
+              overlayClassName="bg-[#1a0f08]/58"
+            />
             <div className="relative z-10 flex min-w-0 items-center gap-1.5">
               <PlayerAvatar name={playerName} photoUrl={playerAvatar} frameId={playerFrameId} size="xs" />
               <span className="truncate text-[11px] font-extrabold drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{playerName || "انت"}</span>
@@ -337,12 +337,17 @@ export function FindOddGame({
             </span>
           </div>
 
-          <div className="flex min-w-0 items-center justify-between gap-1.5 rounded-xl border border-[#d4503f]/50 bg-[#2f1e12]/90 px-2 py-1.5">
-            <div className="flex min-w-0 items-center gap-1.5">
+          <div className="relative flex min-w-0 items-center justify-between gap-1.5 overflow-hidden rounded-xl border border-[#d4503f]/50 bg-[#2f1e12]/90 px-2 py-1.5">
+            <PlayerBannerBg
+              src={isOnline ? online.opponent?.bannerUrl || null : null}
+              className="opacity-100"
+              overlayClassName="bg-[#1a0f08]/58"
+            />
+            <div className="relative z-10 flex min-w-0 items-center gap-1.5">
               <PlayerAvatar name={oppName} photoUrl={oppAvatar} frameId={oppFrameId} isBot={!isOnline} size="xs" />
-              <span className="truncate text-[11px] font-extrabold">{oppName}</span>
+              <span className="truncate text-[11px] font-extrabold drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{oppName}</span>
             </div>
-            <span className="shrink-0 text-sm font-black text-[#eb7f70] tabular-nums">
+            <span className="relative z-10 shrink-0 text-sm font-black text-[#eb7f70] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">
               {scores.bot}/{targetScore}
             </span>
           </div>

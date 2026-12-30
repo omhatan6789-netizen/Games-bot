@@ -1,7 +1,9 @@
 import React from "react";
 import { Heart, Volume2, VolumeX } from "lucide-react";
 import { useGameReward } from "../../../miniapp/GameRewardContext";
+import { useOnlineMatch } from "../../../miniapp/OnlineMatchContext";
 import { PlayerAvatar } from "../../../miniapp/PlayerAvatar";
+import { PlayerBannerBg } from "../../../miniapp/PlayerBannerBg";
 import {
   DIFFICULTY_META,
   MAX_HEARTS,
@@ -60,6 +62,11 @@ export const TopHud: React.FC<TopHudProps> = ({
   onToggleMute,
 }) => {
   const { customBanner } = useGameReward();
+  const online = useOnlineMatch();
+  const myBanner = online.isSpectator
+    ? online.me?.bannerUrl || null
+    : (online.isOnline ? online.me?.bannerUrl : null) || customBanner;
+  const oppBanner = online.isOnline ? online.opponent?.bannerUrl || null : null;
   const displayName = playerName.trim() || "أنت";
   const displayOpponent = opponentName.trim() || "𝒍𝒐𝒌𝒊";
 
@@ -67,19 +74,7 @@ export const TopHud: React.FC<TopHudProps> = ({
     <header className="z-20 mx-auto flex w-full max-w-[440px] shrink-0 items-center justify-between gap-1.5 pt-0.5">
       {/* Player card with optional uploaded background */}
       <div className="relative flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden rounded-2xl border border-[#c99c62]/55 bg-[#2f1e12]/92 px-2 py-1.5 shadow-lg backdrop-blur-md">
-        {customBanner && (
-          <>
-            <img
-              src={customBanner}
-              alt=""
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-[#1a0f08]/58"
-            />
-          </>
-        )}
+        <PlayerBannerBg src={myBanner} className="opacity-100" overlayClassName="bg-[#1a0f08]/58" />
         <PlayerAvatar
           name={displayName}
           photoUrl={playerAvatar}
@@ -111,10 +106,11 @@ export const TopHud: React.FC<TopHudProps> = ({
       </button>
 
       {/* Opponent/Bot card */}
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 overflow-hidden rounded-2xl border border-[#d4503f]/55 bg-[#2f1e12]/92 px-2 py-1.5 shadow-lg backdrop-blur-md">
-        <div className="flex min-w-0 flex-1 flex-col items-end gap-0.5 leading-tight">
+      <div className="relative flex min-w-0 flex-1 items-center justify-end gap-1.5 overflow-hidden rounded-2xl border border-[#d4503f]/55 bg-[#2f1e12]/92 px-2 py-1.5 shadow-lg backdrop-blur-md">
+        <PlayerBannerBg src={oppBanner} className="opacity-100" overlayClassName="bg-[#1a0f08]/58" />
+        <div className="relative z-10 flex min-w-0 flex-1 flex-col items-end gap-0.5 leading-tight">
           <div className="flex max-w-full items-center gap-1 overflow-hidden">
-            <span className="truncate text-[11px] font-extrabold text-[#f6ead7] sm:text-xs">
+            <span className="truncate text-[11px] font-extrabold text-[#f6ead7] drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)] sm:text-xs">
               {displayOpponent}
             </span>
             {mode === "bot" && (
@@ -131,7 +127,7 @@ export const TopHud: React.FC<TopHudProps> = ({
           frameId={opponentFrameId}
           isBot={mode === "bot"}
           size="xs"
-          className="!h-8 !w-8 shrink-0"
+          className="relative z-10 !h-8 !w-8 shrink-0"
         />
       </div>
     </header>

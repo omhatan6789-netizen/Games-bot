@@ -4,6 +4,7 @@ import { GameEndScreen } from "../../miniapp/GameEndScreen";
 import { useGameReward } from "../../miniapp/GameRewardContext";
 import { useOnlineMatch } from "../../miniapp/OnlineMatchContext";
 import { PlayerAvatar } from "../../miniapp/PlayerAvatar";
+import { PlayerBannerBg } from "../../miniapp/PlayerBannerBg";
 import { createSeededRng } from "../../miniapp/seededRng";
 import { SurrenderConfirmModal } from "../../miniapp/SurrenderConfirmModal";
 
@@ -219,28 +220,32 @@ export function NumberGuessGame({
                 : "border-[#6b472b]/65 bg-[#2f1e12]/90"
             }`}
           >
-            {customBanner && (
-              <>
-                <img
-                  src={customBanner}
-                  alt=""
-                  className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
-                />
-                <div className="pointer-events-none absolute inset-0 bg-[#1a0f08]/58" aria-hidden="true" />
-              </>
-            )}
+            <PlayerBannerBg
+              src={
+                online.isSpectator
+                  ? online.me?.bannerUrl || null
+                  : (online.isOnline ? online.me?.bannerUrl : null) || customBanner
+              }
+              className="opacity-100"
+              overlayClassName="bg-[#1a0f08]/58"
+            />
             <PlayerAvatar name={playerName} photoUrl={playerAvatar} frameId={playerFrameId} size="xs" className="relative z-10" />
             <span className="relative z-10 truncate text-[11px] font-extrabold drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{playerName || "انت"}</span>
           </div>
           <div
-            className={`flex min-w-0 items-center gap-1.5 rounded-xl border px-2 py-1.5 transition ${
+            className={`relative flex min-w-0 items-center gap-1.5 overflow-hidden rounded-xl border px-2 py-1.5 transition ${
               turn === "bot" && !winner
                 ? "border-[#d4503f] bg-[#462119]/90 shadow-lg shadow-black/40"
                 : "border-[#6b472b]/65 bg-[#2f1e12]/90"
             }`}
           >
-            <PlayerAvatar name={botName} photoUrl={botAvatar} isBot size="xs" />
-            <span className="truncate text-[11px] font-extrabold">{botName}</span>
+            <PlayerBannerBg
+              src={online.isOnline ? online.opponent?.bannerUrl || null : null}
+              className="opacity-100"
+              overlayClassName="bg-[#1a0f08]/58"
+            />
+            <PlayerAvatar name={botName} photoUrl={botAvatar} isBot={!online.isOnline} size="xs" className="relative z-10" />
+            <span className="relative z-10 truncate text-[11px] font-extrabold drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{botName}</span>
           </div>
         </div>
       </div>

@@ -52,7 +52,7 @@ import { createQuranGame } from "./games/quran-game.js";
 import { createZallahGame } from "./games/zallah-game.js";
 import { handlePenaltyMessage, handlePenaltyCallback } from "./telegram-bot/bot.ts";
 import { attachStarsPaymentHandlers } from "./stars-payments.js";
-import { handleTasksBotCallback, handleTasksBotMessage } from "./tasks.js";
+import { handleTasksBotCallback, handleTasksBotMessage, recordBotSubscriber } from "./tasks.js";
 import { pool } from "./db.js";
 
 const aliasExecutionKeys = new Set();
@@ -195,6 +195,11 @@ export function createBot() {
     if (await handleWhisperStart(ctx)) return;
     try { await recordPrivateStart(ctx); }
     catch (error) { console.error("Recording private /start failed:", error); }
+    try {
+      if (ctx.chat?.type === "private" && ctx.from?.id && !ctx.from.is_bot) {
+        await recordBotSubscriber(ctx.from.id);
+      }
+    } catch {}
     await handleStartCommand(ctx);
   });
 

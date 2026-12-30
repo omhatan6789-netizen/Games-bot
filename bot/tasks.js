@@ -1,8 +1,10 @@
 import { InlineKeyboard } from "grammy";
 import { pool } from "./db.js";
-import { isValidMiniGameId } from "./miniapp-catalog.js";
-import { addVipUser, listVipUsers, removeVipUser } from "./vip.js";
+import { DEFAULT_BOT_USERNAME, isValidMiniGameId } from "./miniapp-catalog.js";
+import { resolveGiftRecipient } from "./gifts.js";
+import { addVipUser, isVipUser, listVipUsers, removeVipUser } from "./vip.js";
 import { creditWalletCoins } from "./wallet.js";
+import { resetAllWinPoints } from "./win-points.js";
 
 export const TASKS_OWNER_ID = "8453977662";
 
@@ -31,7 +33,7 @@ const GAME_NAME_TO_ID = Object.fromEntries(
 
 let schemaReadyPromise = null;
 // In-memory pending prompt state per authorized admin user ID (private chat only)
-const pendingAdminPrompts = new Map(); // userId -> { action: "add_admin" | "remove_admin" | "add_vip" | "remove_vip", at: number }
+const pendingAdminPrompts = new Map(); // userId -> { action: "add_admin" | "remove_admin" | "add_vip" | "remove_vip" | "coins_user" | "coins_amount", at: number, targetId?: string, targetLabel?: string }
 
 export async function ensureTasksSchema() {
   if (!pool) return;
@@ -72,6 +74,27 @@ export async function ensureTasksSchema() {
       PRIMARY KEY (task_id, user_id)
     )
   `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS miniapp_bot_subscribers (
+      user_id BIGINT PRIMARY KEY,
+      started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+}
+
+export async function recordBotSubscriber(userId) {
+  const uid = String(userId || "").replace(/\D+/g, "");
+  if (!uid || !(await ensureReady())) return;
+  try {
+    await pool.query(
+      `INSERT INTO miniapp_bot_subscribers (user_id, started_at)
+       VALUES ($1, NOW())
+       ON CONFLICT (user_id) DO NOTHING`,
+      [uid]
+    );
+  } catch (err) {
+    console.warn("[TASKS] recordBotSubscriber failed:", err?.message || err);
+  }
 }
 
 async function ensureReady() {
@@ -148,7 +171,11 @@ function formatRemainingAr(expiresAt) {
   return `${days}ي`;
 }
 
-function buildTargetUrl(kind, target) {
+function buildTargetUrl(kind, target, botUsername = DEFAULT_BOT_USERNAME) {
+  if (kind === "bot") {
+    const cleanBot = String(botUsername || DEFAULT_BOT_USERNAME).replace(/^@/, "").trim() || DEFAULT_BOT_USERNAME;
+    return `https://t.me/${cleanBot}?start=task`;
+  }
   if (kind !== "channel") return null;
   const t = String(target || "").trim();
   if (/^@[A-Za-z0-9_]{4,}$/.test(t)) return `https://t.me/${t.slice(1)}`;
@@ -163,9 +190,13 @@ function buildMenuKeyboard(owner) {
     .text("➕ مهمة قناة / قروب", "tk:help_ch")
     .text("🎮 مهمة لعبة", "tk:help_gm")
     .row()
+    .text("🤖 مهمة اشتراك البوت", "tk:help_bot")
     .text("🗑 حذف مهمة", "tk:del_menu");
   if (owner) {
     kb.row()
+      .text("💰 إضافة عملات لحساب", "tk:coins_add")
+      .text("♻️ تصفير التوب", "tk:top_reset")
+      .row()
       .text("👤 إضافة مسؤول", "tk:add_admin")
       .text("🚫 إزالة مسؤول", "tk:rem_admin")
       .row()
@@ -230,6 +261,19 @@ function getGameHelpText() {
   ].join("\n");
 }
 
+function getBotTaskHelpText() {
+  return [
+    "🤖 *طريقة إضافة مهمة اشتراك بالبوت*",
+    "",
+    "أرسل في خاص البوت بهذا الشكل:",
+    "`.مهمة بوت`",
+    "`3د`",
+    "`20 عملة`",
+    "",
+    "• يحصل اللاعب على العملات بعد إرسال `/start` للبوت في الخاص ثم الضغط على «تحقق واستلم» داخل الميني آب.",
+  ].join("\n");
+}
+
 export async function createTask({ kind, title, target, rewardCoins, goalCount = 1, durationMs, createdBy }) {
   if (!(await ensureReady())) {
     return { ok: false, error: "قاعدة البيانات غير متصلة حالياً." };
@@ -244,7 +288,7 @@ export async function createTask({ kind, title, target, rewardCoins, goalCount =
   return { ok: true, task: res.rows[0] };
 }
 
-async function parseAndCreateTaskFromText(text, authorId) {
+async function parseAndCreateTaskFromText(text, authorId, botUsername = DEFAULT_BOT_USERNAME) {
   const lines = String(text || "")
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -259,6 +303,20 @@ async function parseAndCreateTaskFromText(text, authorId) {
       ok: false,
       error: "تأكد من كتابة المدة (مثل 30د أو 2س أو 60ث أو 3ي) والجائزة (مثل 50 عملة) كل واحدة في سطر.",
     };
+  }
+
+  // Case 0: Bot subscription task ".مهمة بوت"
+  if (/^\.مهمة\s+(?:بوت|البوت|اشتراك\s+بوت|بدء\s+البوت)$/i.test(first)) {
+    const cleanBot = String(botUsername || DEFAULT_BOT_USERNAME).replace(/^@/, "").trim() || DEFAULT_BOT_USERNAME;
+    return createTask({
+      kind: "bot",
+      title: "اشترك في البوت (أرسل /start)",
+      target: `@${cleanBot}`,
+      rewardCoins,
+      goalCount: 1,
+      durationMs,
+      createdBy: authorId,
+    });
   }
 
   // Case 1: Game task ".مهمة لعب بلياردو 3" or ".مهمة فوز شطرنج 2"
@@ -403,6 +461,72 @@ export async function handleTasksBotMessage(ctx) {
         return true;
       }
     }
+    if (pending.action === "coins_user") {
+      if (!owner) return true; // silent ignore for non-owner
+      const recipient = await resolveGiftRecipient(text, process.env.BOT_TOKEN);
+      if (!recipient) {
+        await ctx.reply("❌ لم يتم العثور على الحساب. تأكد من كتابة الآيدي الرقمي أو @username بشكل صحيح.");
+        return true;
+      }
+      const targetLabel = recipient.username ? `${recipient.name} (@${recipient.username})` : recipient.name;
+      if (isVipUser(recipient.userId)) {
+        await ctx.reply(
+          `ℹ️ الحساب ${targetLabel}\nID: ${recipient.userId}\nهو حساب VIP بالفعل ولديه عملات لا نهائية.`,
+          { reply_markup: buildMenuKeyboard(true) }
+        );
+        return true;
+      }
+      pendingAdminPrompts.set(uid, {
+        action: "coins_amount",
+        targetId: String(recipient.userId),
+        targetLabel,
+        at: Date.now(),
+      });
+      await ctx.reply(
+        `💰 تم العثور على الحساب:\n• ${targetLabel}\n• ID: ${recipient.userId}\n\nأرسل الآن عدد العملات التي تريد إضافتها (مثال: 500):`
+      );
+      return true;
+    }
+
+    if (pending.action === "coins_amount") {
+      if (!owner) return true; // silent ignore for non-owner
+      const normalized = text.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).trim();
+      const match = normalized.match(/^\d+$/);
+      const amount = match ? Number(match[0]) : 0;
+      if (!Number.isInteger(amount) || amount <= 0 || amount > 1000000) {
+        await ctx.reply("❌ أرسل رقماً صحيحاً بين 1 و 1,000,000.");
+        return true;
+      }
+      const targetId = String(pending.targetId || "");
+      const targetLabel = pending.targetLabel || targetId;
+      if (!targetId) {
+        await ctx.reply("❌ انتهت صلاحية العملية. أعد المحاولة من زر «إضافة عملات لحساب».");
+        return true;
+      }
+      const wallet = await creditWalletCoins(targetId, amount);
+      await ctx.reply(
+        [
+          "✅ تمت إضافة العملات بنجاح!",
+          `• الحساب: ${targetLabel}`,
+          `• ID: ${targetId}`,
+          `• المضاف: +${amount} عملة`,
+          `• الرصيد الجديد: ${wallet.isInfinite ? "∞" : wallet.coins} عملة`,
+        ].join("\n"),
+        { reply_markup: buildMenuKeyboard(true) }
+      );
+      const botToken = process.env.BOT_TOKEN;
+      if (botToken) {
+        fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            chat_id: targetId,
+            text: `🎁 تمت إضافة ${amount} عملة إلى رصيدك في الميني آب!\nرصيدك الحالي: ${wallet.isInfinite ? "∞" : wallet.coins} عملة.`,
+          }),
+        }).catch(() => {});
+      }
+      return true;
+    }
   }
 
   if (text === ".المهام" || text === ".مهام") {
@@ -424,14 +548,21 @@ export async function handleTasksBotMessage(ctx) {
   }
 
   if (text === ".مهمة") {
-    await ctx.reply(getChannelHelpText() + "\n\n" + getGameHelpText(), { parse_mode: "Markdown" });
+    await ctx.reply(
+      getChannelHelpText() + "\n\n" + getGameHelpText() + "\n\n" + getBotTaskHelpText(),
+      { parse_mode: "Markdown" }
+    );
     return true;
   }
 
-  const created = await parseAndCreateTaskFromText(text, uid);
+  const created = await parseAndCreateTaskFromText(
+    text,
+    uid,
+    ctx.me?.username || DEFAULT_BOT_USERNAME
+  );
   if (!created) {
     await ctx.reply(
-      "⚠️ صيغة غير صحيحة.\n\n" + getChannelHelpText(),
+      "⚠️ صيغة غير صحيحة.\n\n" + getChannelHelpText() + "\n\n" + getBotTaskHelpText(),
       { parse_mode: "Markdown" }
     );
     return true;
@@ -496,6 +627,12 @@ export async function handleTasksBotCallback(ctx) {
     if (data === "tk:help_gm") {
       await ctx.answerCallbackQuery();
       await ctx.reply(getGameHelpText(), { parse_mode: "Markdown" });
+      return true;
+    }
+
+    if (data === "tk:help_bot") {
+      await ctx.answerCallbackQuery();
+      await ctx.reply(getBotTaskHelpText(), { parse_mode: "Markdown" });
       return true;
     }
 
@@ -612,6 +749,63 @@ export async function handleTasksBotCallback(ctx) {
       }
     }
 
+    if (data === "tk:coins_add") {
+      if (!owner) {
+        await ctx.answerCallbackQuery();
+        return true;
+      }
+      pendingAdminPrompts.set(uid, { action: "coins_user", at: Date.now() });
+      await ctx.answerCallbackQuery();
+      await ctx.reply("💰 أرسل الآن آيدي الحساب الرقمي أو @username لإضافة عملات له:");
+      return true;
+    }
+
+    if (data === "tk:top_reset") {
+      if (!owner) {
+        await ctx.answerCallbackQuery();
+        return true;
+      }
+      await ctx.answerCallbackQuery();
+      const kb = new InlineKeyboard()
+        .text("✅ تأكيد التصفير", "tk:top_reset_yes")
+        .text("❌ إلغاء", "tk:top_reset_no");
+      await ctx.reply(
+        "⚠️ *تحذير: تصفير التوب بالكامل*\n\nهل أنت متأكد من تصفير نقاط الفوز لجميع اللاعبين في الميني آب؟\nسيبدأ الجميع من الصفر ولا يمكن التراجع عن هذه العملية.",
+        { parse_mode: "Markdown", reply_markup: kb }
+      );
+      return true;
+    }
+
+    if (data === "tk:top_reset_yes") {
+      if (!owner) {
+        await ctx.answerCallbackQuery();
+        return true;
+      }
+      const res = await resetAllWinPoints();
+      await ctx.answerCallbackQuery({ text: res.ok ? "تم تصفير التوب ✅" : "تعذّر التصفير" });
+      if (!res.ok) {
+        await ctx.reply(`❌ ${res.error || "تعذّر تصفير التوب حالياً."}`, {
+          reply_markup: buildMenuKeyboard(true),
+        });
+        return true;
+      }
+      await ctx.reply(
+        `♻️ تم تصفير التوب بنجاح!\nتم حذف ${res.deletedRows ?? 0} سجل نقاط فوز، وبدأ جميع اللاعبين الآن من 0 نقطة.`,
+        { reply_markup: buildMenuKeyboard(true) }
+      );
+      return true;
+    }
+
+    if (data === "tk:top_reset_no") {
+      if (!owner) {
+        await ctx.answerCallbackQuery();
+        return true;
+      }
+      await ctx.answerCallbackQuery({ text: "تم الإلغاء" });
+      await ctx.reply("تم إلغاء تصفير التوب.", { reply_markup: buildMenuKeyboard(true) });
+      return true;
+    }
+
     await ctx.answerCallbackQuery();
   } catch (err) {
     console.error("[TASKS] callback error:", err?.message || err);
@@ -623,7 +817,7 @@ export async function handleTasksBotCallback(ctx) {
 /**
  * Lists currently active (non-expired) tasks with viewer's claim status and progress.
  */
-export async function listActiveTasksForUser(userId) {
+export async function listActiveTasksForUser(userId, botUsername = DEFAULT_BOT_USERNAME) {
   if (!(await ensureReady())) return [];
   const uid = userId ? String(userId) : null;
   const res = uid
@@ -652,7 +846,7 @@ export async function listActiveTasksForUser(userId) {
     kind: r.kind,
     title: r.title,
     target: r.target,
-    targetUrl: buildTargetUrl(r.kind, r.target),
+    targetUrl: buildTargetUrl(r.kind, r.target, botUsername),
     rewardCoins: Number(r.reward_coins || 0),
     goalCount: Number(r.goal_count || 1),
     progress: Number(r.progress || 0),
@@ -746,6 +940,31 @@ export async function claimTaskReward(userId, taskId, botToken = process.env.BOT
       return {
         ok: false,
         error: "لم نتحقق من اشتراكك بعد. انضم أولاً ثم اضغط تحقق واستلم.",
+        status: 400,
+      };
+    }
+  } else if (task.kind === "bot") {
+    let started = false;
+    try {
+      const subRes = await pool.query(
+        `SELECT 1 FROM miniapp_bot_subscribers WHERE user_id = $1 LIMIT 1`,
+        [uid]
+      );
+      started = subRes.rowCount > 0;
+    } catch {}
+    if (!started) {
+      try {
+        const legacyRes = await pool.query(
+          `SELECT 1 FROM developer_private_starts WHERE user_id = $1 LIMIT 1`,
+          [uid]
+        );
+        started = legacyRes.rowCount > 0;
+      } catch {}
+    }
+    if (!started) {
+      return {
+        ok: false,
+        error: "لم نتحقق من اشتراكك بالبوت بعد. اضغط «افتح البوت» وأرسل /start ثم اضغط تحقق واستلم.",
         status: 400,
       };
     }

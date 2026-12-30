@@ -4,6 +4,7 @@ import { GameEndScreen } from "../../miniapp/GameEndScreen";
 import { useGameReward } from "../../miniapp/GameRewardContext";
 import { useOnlineMatch } from "../../miniapp/OnlineMatchContext";
 import { PlayerAvatar } from "../../miniapp/PlayerAvatar";
+import { PlayerBannerBg } from "../../miniapp/PlayerBannerBg";
 import { createSeededRng } from "../../miniapp/seededRng";
 import { SurrenderConfirmModal } from "../../miniapp/SurrenderConfirmModal";
 import { WORDS_FIVE, WORDS_FOUR } from "./words";
@@ -473,60 +474,70 @@ export function WordGuessGame({
         {/* Multi-player FFA Scoreboard (supports up to 8 players) */}
         {isOnline && activePlayers.length > 2 ? (
           <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
-            {rankedOnline.map((p, idx) => (
-              <div
-                key={p.slot}
-                className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2 py-1 ${
-                  p.slot === mySlot
-                    ? "border-[#d7ab71] bg-[#4b311d]/95"
-                    : "border-[#6b472b]/65 bg-[#2a190e]/90"
-                }`}
-              >
-                {idx === 0 && p.score > 0 && (
-                  <Trophy className="h-3 w-3 text-amber-300" />
-                )}
-                <PlayerAvatar
-                  name={p.name}
-                  photoUrl={p.photoUrl}
-                  frameId={p.frameId}
-                  size="xs"
-                  className="!h-6 !w-6"
-                />
-                <div className="min-w-0 leading-none">
-                  <span className="block max-w-[60px] truncate text-[10px] font-extrabold">
-                    {p.name}
-                  </span>
-                  <span className="text-[9px] font-bold text-[#e5be79] tabular-nums">
-                    {p.score} ن · {p.attempts}/{maxAttempts}
-                  </span>
+            {rankedOnline.map((p, idx) => {
+              const pBanner =
+                online.players[p.slot]?.bannerUrl ||
+                (!online.isSpectator && p.slot === online.myIndex ? customBanner : null);
+              return (
+                <div
+                  key={p.slot}
+                  className={`relative flex shrink-0 items-center gap-1.5 overflow-hidden rounded-xl border px-2 py-1 ${
+                    p.slot === mySlot
+                      ? "border-[#d7ab71] bg-[#4b311d]/95"
+                      : "border-[#6b472b]/65 bg-[#2a190e]/90"
+                  }`}
+                >
+                  <PlayerBannerBg src={pBanner} className="opacity-100" overlayClassName="bg-[#1a0f08]/58" />
+                  {idx === 0 && p.score > 0 && (
+                    <Trophy className="relative z-10 h-3 w-3 text-amber-300" />
+                  )}
+                  <PlayerAvatar
+                    name={p.name}
+                    photoUrl={p.photoUrl}
+                    frameId={p.frameId}
+                    size="xs"
+                    className="relative z-10 !h-6 !w-6"
+                  />
+                  <div className="relative z-10 min-w-0 leading-none">
+                    <span className="block max-w-[60px] truncate text-[10px] font-extrabold drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">
+                      {p.name}
+                    </span>
+                    <span className="text-[9px] font-bold text-[#e5be79] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">
+                      {p.score} ن · {p.attempts}/{maxAttempts}
+                    </span>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <div className="flex items-center justify-between gap-2">
             <div className="relative flex min-w-0 flex-1 items-center justify-between gap-1.5 overflow-hidden rounded-xl border border-[#c99c62]/45 bg-[#2f1e12]/90 px-2 py-1">
-              {customBanner && (
-                <>
-                  <img
-                    src={customBanner}
-                    alt=""
-                    className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
-                  />
-                  <div className="pointer-events-none absolute inset-0 bg-[#1a0f08]/58" aria-hidden="true" />
-                </>
-              )}
+              <PlayerBannerBg
+                src={
+                  online.isSpectator
+                    ? online.me?.bannerUrl || null
+                    : (isOnline ? online.me?.bannerUrl : null) || customBanner
+                }
+                className="opacity-100"
+                overlayClassName="bg-[#1a0f08]/58"
+              />
               <div className="relative z-10 flex min-w-0 items-center gap-1.5">
                 <PlayerAvatar name={playerName} photoUrl={playerAvatar} frameId={playerFrameId} size="xs" className="!h-7 !w-7" />
-                <span className="truncate text-[11px] font-extrabold">{playerName || "انت"}</span>
+                <span className="truncate text-[11px] font-extrabold drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{playerName || "انت"}</span>
               </div>
-              <span className="relative z-10 shrink-0 text-sm font-black text-[#f2cb8b] tabular-nums">{myScore}</span>
+              <span className="relative z-10 shrink-0 text-sm font-black text-[#f2cb8b] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{myScore}</span>
             </div>
             <span className="shrink-0 text-[9px] font-black text-[#d7ab71]">VS</span>
-            <div className="flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-xl border border-[#6b472b]/70 bg-[#2f1e12]/90 px-2 py-1">
-              <span className="shrink-0 text-sm font-black text-[#eb998d] tabular-nums">{oppScore}</span>
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate text-[11px] font-extrabold text-[#eb998d]">{displayOppName}</span>
+            <div className="relative flex min-w-0 flex-1 items-center justify-between gap-1.5 overflow-hidden rounded-xl border border-[#6b472b]/70 bg-[#2f1e12]/90 px-2 py-1">
+              <PlayerBannerBg
+                src={isOnline ? online.opponent?.bannerUrl || null : null}
+                className="opacity-100"
+                overlayClassName="bg-[#1a0f08]/58"
+              />
+              <span className="relative z-10 shrink-0 text-sm font-black text-[#eb998d] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{oppScore}</span>
+              <div className="relative z-10 flex min-w-0 items-center gap-1.5">
+                <span className="truncate text-[11px] font-extrabold text-[#eb998d] drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{displayOppName}</span>
                 <PlayerAvatar name={displayOppName} photoUrl={displayOppAvatar} frameId={displayOppFrame} isBot={!isOnline} size="xs" className="!h-7 !w-7" />
               </div>
             </div>

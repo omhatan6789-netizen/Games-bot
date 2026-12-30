@@ -45,6 +45,7 @@ import {
 } from "./bot/wallet.js";
 import {
   ensureWinPointsSchema,
+  getLeaderboardResetAt,
   getWinLeaderboard,
   recordGameWin,
 } from "./bot/win-points.js";
@@ -55,6 +56,7 @@ import {
   upsertMiniAppProfile,
 } from "./bot/profiles.js";
 import {
+  checkRecipientOwnsItem,
   ensureGiftsSchema,
   getUserGifts,
   resolveGiftRecipient,
@@ -267,9 +269,10 @@ async function startServer() {
     let wallet: Awaited<ReturnType<typeof getOrCreateWallet>> | null = null;
     let profile: Awaited<ReturnType<typeof upsertMiniAppProfile>> | null = null;
 
+    let leaderboardResetAt: string | null = null;
     if (pool) {
       try {
-        const [winBoard, userWallet, userProfile] = await Promise.all([
+        const [winBoard, userWallet, userProfile, resetAt] = await Promise.all([
           getWinLeaderboard({
             gameId: "all",
             viewerUserId: verifiedUser?.id || null,
@@ -277,10 +280,12 @@ async function startServer() {
           }).catch(() => ({ gameId: "all", leaderboard: [], me: verifiedUser?.id ? { points: 0, rank: null } : null })),
           verifiedUser?.id ? getOrCreateWallet(verifiedUser.id).catch(() => null) : Promise.resolve(null),
           verifiedUser?.id ? upsertMiniAppProfile(verifiedUser).catch(() => null) : Promise.resolve(null),
+          getLeaderboardResetAt().catch(() => null),
         ]);
         leaderboard = winBoard.leaderboard;
         wallet = userWallet;
         profile = userProfile;
+        leaderboardResetAt = resetAt;
         if (verifiedUser?.id) {
           const balRes = userWallet
             ? { rows: [] }
@@ -310,10 +315,45 @@ async function startServer() {
       botPhotoUrl: botUserId ? "/api/bot-avatar" : null,
       databaseConnected: Boolean(pool),
       leaderboard,
+      leaderboardResetAt,
       me,
       wallet,
       profile,
     });
+  });
+
+  app.get("/api/miniapp/player-banner/:userId", async (req, res) => {
+    const userId = String(req.params.userId || "").trim();
+    if (!/^\d{5,15}$/.test(userId) || !pool) {
+      res.status(404).end();
+      return;
+    }
+    try {
+      const r = await pool.query(
+        `SELECT custom_banner FROM miniapp_profiles WHERE user_id = $1 LIMIT 1`,
+        [userId]
+      );
+      const dataUrl = r.rows[0]?.custom_banner;
+      if (typeof dataUrl !== "string" || !dataUrl) {
+        res.status(404).end();
+        return;
+      }
+      const match = dataUrl.match(
+        /^data:(image\/(?:png|jpeg|jpg|webp|gif)|video\/(?:mp4|webm));base64,(.+)$/i
+      );
+      if (!match) {
+        res.status(404).end();
+        return;
+      }
+      const contentType = match[1].toLowerCase() === "image/jpg" ? "image/jpeg" : match[1].toLowerCase();
+      const buf = Buffer.from(match[2], "base64");
+      res.setHeader("Content-Type", contentType);
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Cache-Control", "public, max-age=300");
+      res.send(buf);
+    } catch {
+      res.status(404).end();
+    }
   });
 
   app.post("/api/miniapp/profile", async (req, res) => {
@@ -363,16 +403,20 @@ async function startServer() {
     const rawGameId = typeof req.body?.gameId === "string" ? req.body.gameId.trim().toLowerCase() : "all";
     const gameId = rawGameId && rawGameId !== "all" && isValidMiniGameId(rawGameId) ? rawGameId : "all";
     try {
-      const result = await getWinLeaderboard({
-        gameId,
-        viewerUserId: verifiedUser?.id || null,
-        limit: 15,
-      });
+      const [result, leaderboardResetAt] = await Promise.all([
+        getWinLeaderboard({
+          gameId,
+          viewerUserId: verifiedUser?.id || null,
+          limit: 15,
+        }),
+        getLeaderboardResetAt().catch(() => null),
+      ]);
       res.json({
         ok: true,
         gameId: result.gameId,
         databaseConnected: Boolean(pool),
         leaderboard: result.leaderboard,
+        leaderboardResetAt,
         me: result.me,
       });
     } catch {
@@ -381,6 +425,7 @@ async function startServer() {
         gameId,
         databaseConnected: Boolean(pool),
         leaderboard: [],
+        leaderboardResetAt: null,
         me: verifiedUser?.id ? { points: 0, rank: null } : null,
       });
     }
@@ -436,7 +481,25 @@ async function startServer() {
       res.status(404).json({ ok: false, error: "لم يتم العثور على الحساب." });
       return;
     }
-    res.json({ ok: true, recipient });
+    const kind = typeof req.body?.kind === "string" ? req.body.kind.trim() : "";
+    const itemId = typeof req.body?.itemId === "string" ? req.body.itemId.trim() : "";
+    let alreadyOwned = false;
+    let isVip = false;
+    let alreadyOwnedMessage: string | null = null;
+    if (kind && itemId) {
+      const ownership = await checkRecipientOwnsItem(recipient.userId, kind, itemId);
+      isVip = Boolean(ownership.isVip);
+      alreadyOwned = Boolean(ownership.owned || ownership.isVip);
+      if (isVip) {
+        alreadyOwnedMessage = `${recipient.name} لديه حساب VIP ويملك جميع الأغراض والاشتراك بالفعل.`;
+      } else if (alreadyOwned) {
+        alreadyOwnedMessage =
+          kind === "media"
+            ? `${recipient.name} مشترك في حزمة الخلفيات والفيديو بالفعل.`
+            : `${recipient.name} معه هذا الغرض بالفعل.`;
+      }
+    }
+    res.json({ ok: true, recipient, alreadyOwned, isVip, alreadyOwnedMessage });
   });
 
   app.post("/api/miniapp/gift/send", async (req, res) => {
@@ -474,7 +537,10 @@ async function startServer() {
   app.post("/api/miniapp/tasks", async (req, res) => {
     const verifiedUser = verifyTelegramInitData(String(req.body?.initData || ""));
     try {
-      const tasks = await listActiveTasksForUser(verifiedUser?.id || null);
+      const tasks = await listActiveTasksForUser(
+        verifiedUser?.id || null,
+        botUsername || DEFAULT_BOT_USERNAME
+      );
       res.json({ ok: true, tasks });
     } catch {
       res.json({ ok: true, tasks: [] });

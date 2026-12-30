@@ -4,6 +4,7 @@ import { GameEndScreen } from "../../miniapp/GameEndScreen";
 import { useGameReward } from "../../miniapp/GameRewardContext";
 import { useOnlineMatch } from "../../miniapp/OnlineMatchContext";
 import { PlayerAvatar } from "../../miniapp/PlayerAvatar";
+import { PlayerBannerBg } from "../../miniapp/PlayerBannerBg";
 import { SurrenderConfirmModal } from "../../miniapp/SurrenderConfirmModal";
 
 type Difficulty = "سهل" | "متوسط" | "صعب";
@@ -345,6 +346,9 @@ export function DotsAndBoxesGame({
             activePlayers.map((p) => {
               const palette = SLOT_COLORS[p.slot % SLOT_COLORS.length];
               const active = turnSlot === p.slot && !finished;
+              const pBanner =
+                p.bannerUrl ||
+                (!online.isSpectator && p.slot === online.myIndex ? customBanner : null);
               return (
                 <div
                   key={p.slot}
@@ -352,9 +356,10 @@ export function DotsAndBoxesGame({
                     borderColor: active ? palette.line : "rgba(107,71,43,0.65)",
                     backgroundColor: active ? palette.fill : "rgba(47,30,18,0.9)",
                   }}
-                  className="flex min-w-0 items-center justify-between gap-1.5 rounded-xl border px-2 py-1.5 transition"
+                  className="relative flex min-w-0 items-center justify-between gap-1.5 overflow-hidden rounded-xl border px-2 py-1.5 transition"
                 >
-                  <div className="flex min-w-0 items-center gap-1.5">
+                  <PlayerBannerBg src={pBanner} className="opacity-100" overlayClassName="bg-[#1a0f08]/58" />
+                  <div className="relative z-10 flex min-w-0 items-center gap-1.5">
                     <PlayerAvatar
                       name={p.name}
                       photoUrl={p.photoUrl}
@@ -362,10 +367,10 @@ export function DotsAndBoxesGame({
                       size="xs"
                       className="!h-6 !w-6"
                     />
-                    <span className="truncate text-[10px] font-extrabold">{p.name}</span>
+                    <span className="truncate text-[10px] font-extrabold drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{p.name}</span>
                   </div>
                   <span
-                    className="shrink-0 text-sm font-black tabular-nums"
+                    className="relative z-10 shrink-0 text-sm font-black tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]"
                     style={{ color: palette.text }}
                   >
                     {state.scores[p.slot] || 0}
@@ -382,21 +387,12 @@ export function DotsAndBoxesGame({
                     : "border-[#6b472b]/65 bg-[#2f1e12]/90"
                 }`}
               >
-                {customBanner && (
-                  <>
-                    <img
-                      src={customBanner}
-                      alt=""
-                      className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
-                    />
-                    <div className="pointer-events-none absolute inset-0 bg-[#1a0f08]/58" aria-hidden="true" />
-                  </>
-                )}
+                <PlayerBannerBg src={customBanner} className="opacity-100" overlayClassName="bg-[#1a0f08]/58" />
                 <div className="relative z-10 flex min-w-0 items-center gap-1.5">
                   <PlayerAvatar name={playerName} photoUrl={playerAvatar} frameId={playerFrameId} size="xs" />
-                  <span className="truncate text-[11px] font-extrabold">{playerName || "انت"}</span>
+                  <span className="truncate text-[11px] font-extrabold drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{playerName || "انت"}</span>
                 </div>
-                <span className="relative z-10 shrink-0 text-sm font-black text-[#f2cb8b] tabular-nums">{state.scores[0] || 0}</span>
+                <span className="relative z-10 shrink-0 text-sm font-black text-[#f2cb8b] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">{state.scores[0] || 0}</span>
               </div>
 
               <div

@@ -1,8 +1,8 @@
 import {
   ChevronLeft,
   ChevronRight,
+  Code2,
   Coins,
-  Gift,
   Moon,
   Sun,
 } from "lucide-react";
@@ -25,9 +25,9 @@ interface HomeViewProps {
     rank: number | null;
     points: number;
     balance: number;
-    friends: number;
   };
   onAddBot: () => void;
+  onOpenDeveloper: () => void;
   onOpenSheet: (sheet: SheetKey) => void;
   onOpenGame: (gameId: MiniGameId) => void;
 }
@@ -43,7 +43,7 @@ export function HomeView({
   isInfinite = false,
   stats,
   onAddBot,
-  onOpenSheet,
+  onOpenDeveloper,
   onOpenGame,
 }: HomeViewProps) {
   const displayName =
@@ -100,8 +100,8 @@ export function HomeView({
           </div>
         </div>
 
-        {/* 4-column stat strip */}
-        <div className="mt-5 grid grid-cols-4 divide-x divide-violet-200/70 rounded-2xl bg-violet-50/80 py-3.5 dark:divide-[#2e2258] dark:bg-[#120d26] rtl:divide-x-reverse">
+        {/* 3-column stat strip */}
+        <div className="mt-5 grid grid-cols-3 divide-x divide-violet-200/70 rounded-2xl bg-violet-50/80 py-3.5 dark:divide-[#2e2258] dark:bg-[#120d26] rtl:divide-x-reverse">
           <div className="flex flex-col items-center justify-center px-2">
             <span className="text-[11px] font-medium text-slate-500 dark:text-violet-200/65">
               {t.rank}
@@ -130,15 +130,6 @@ export function HomeView({
               {isInfinite ? "♾️" : stats.balance}
             </span>
           </div>
-
-          <div className="flex flex-col items-center justify-center px-2">
-            <span className="text-[11px] font-medium text-slate-500 dark:text-violet-200/65">
-              {t.friends}
-            </span>
-            <span className="mt-1 text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
-              {stats.friends}
-            </span>
-          </div>
         </div>
 
         {/* Harmonious Primary CTA */}
@@ -151,22 +142,22 @@ export function HomeView({
         </button>
       </section>
 
-      {/* Giveaways Action Card */}
+      {/* Developer Card */}
       <button
         type="button"
-        onClick={() => onOpenSheet("giveaways")}
+        onClick={onOpenDeveloper}
         className="flex w-full cursor-pointer items-center justify-between gap-4 rounded-3xl border border-violet-200/80 bg-white/95 px-5 py-4 text-start shadow-sm transition hover:border-violet-400/60 active:scale-[0.99] dark:border-[#30245c] dark:bg-[#191233]/95 dark:shadow-none dark:hover:border-violet-500/60"
       >
         <div className="flex min-w-0 items-center gap-3.5">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-500 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
-            <Gift className="h-6 w-6" />
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-violet-500/15 text-violet-600 dark:bg-violet-500/20 dark:text-violet-300">
+            <Code2 className="h-6 w-6" />
           </div>
           <div className="min-w-0">
             <h3 className="truncate text-base font-extrabold text-slate-900 dark:text-white">
-              {t.giveaways}
+              المطور
             </h3>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-violet-200/65">
-              {t.giveawaysDesc}
+            <p className="mt-0.5 text-xs font-semibold text-slate-500 dark:text-violet-200/65" dir="ltr">
+              @nawaf_sama
             </p>
           </div>
         </div>

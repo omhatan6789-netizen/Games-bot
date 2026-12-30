@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { WebSocketServer } from "ws";
+import { pool } from "./db.js";
 import { getMatchRoom, markMatchRoomStatus, ROOM_WAIT_TIMEOUT_MS } from "./inline-games.js";
 
 const VALID_ROOM_ID = /^[a-f0-9]{6,32}$/i;
@@ -105,6 +106,7 @@ function serializePlayer(player) {
     id: player.id,
     name: player.name,
     photoUrl: player.photoUrl,
+    bannerUrl: player.bannerUrl || null,
     frameId: player.frameId,
     discId: player.discId,
     cueId: player.cueId,
@@ -388,12 +390,33 @@ async function handleJoin(ws, msg) {
     } catch {}
   }
 
+  let bannerUrl = existing?.bannerUrl || null;
+  if (verifiedUser?.id && pool) {
+    try {
+      const bRes = await pool.query(
+        `SELECT EXTRACT(EPOCH FROM updated_at)::bigint AS v,
+                (LEFT(custom_banner, 11) = 'data:video/') AS is_video
+         FROM miniapp_profiles
+         WHERE user_id = $1 AND custom_banner IS NOT NULL AND custom_banner <> ''
+         LIMIT 1`,
+        [String(verifiedUser.id)]
+      );
+      const row = bRes.rows[0];
+      if (row) {
+        bannerUrl = `/api/miniapp/player-banner/${verifiedUser.id}?v=${row.v || 1}&t=${row.is_video ? "video" : "img"}`;
+      } else {
+        bannerUrl = null;
+      }
+    } catch {}
+  }
+
   const team = room.mode === "2vs2" ? (slot % 2 === 0 ? 0 : 1) : slot;
   room.players[slot] = {
     slot,
     id: playerId,
     name,
     photoUrl,
+    bannerUrl,
     frameId,
     discId,
     cueId,

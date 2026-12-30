@@ -197,15 +197,26 @@ async function notifyGiftRecipient({
   if (!botToken || !recipientId) return;
   const kindLabel = ITEM_KIND_LABELS_AR[kind] || "عنصر من المتجر";
   const fromLine = senderUsername ? `${senderName} (@${senderUsername})` : senderName;
-  const caption = [
-    `🎁 وصلتك هدية جديدة!`,
-    ``,
-    `المرسل: ${fromLine}`,
-    `نوع الهدية: ${kindLabel}`,
-    `الاسم: ${itemName}`,
-    ``,
-    `افتح الميني آب واذهب إلى خانة «الحساب ← الهدايا» أو «المقتنيات» لتجدها مضافة لحسابك.`,
-  ].join("\n");
+  const caption =
+    kind === "media"
+      ? [
+          `🎁 وصلتك هدية جديدة!`,
+          ``,
+          `المرسل: ${fromLine}`,
+          `نوع الهدية: ${kindLabel}`,
+          `تم تفعيل «${itemName}» على حسابك مدى الحياة! يمكنك الآن وضع خلفيات وصور متحركة وفيديو (حتى 20 ثانية) مجاناً في أي وقت.`,
+          ``,
+          `افتح الميني آب واذهب إلى خانة «الحساب ← الهدايا» لتجدها.`,
+        ].join("\n")
+      : [
+          `🎁 وصلتك هدية جديدة!`,
+          ``,
+          `المرسل: ${fromLine}`,
+          `نوع الهدية: ${kindLabel}`,
+          `الاسم: ${itemName}`,
+          ``,
+          `افتح الميني آب واذهب إلى خانة «الحساب ← الهدايا» أو «المقتنيات» لتجدها مضافة لحسابك.`,
+        ].join("\n");
 
   const appUrl = (process.env.APP_URL || "").trim();
   const replyMarkup = appUrl.startsWith("https://")
@@ -253,6 +264,35 @@ async function notifyGiftRecipient({
       }),
     });
   } catch {}
+}
+
+export async function checkRecipientOwnsItem(recipientId, kind, itemId) {
+  const rid = String(recipientId || "").trim();
+  if (!rid || !kind || !itemId) return { owned: false, isVip: false };
+  const isVip = await isVipUser(rid);
+  if (isVip) return { owned: true, isVip: true };
+  if (!pool) return { owned: false, isVip: false };
+
+  try {
+    const res = await pool.query(
+      `SELECT owned_frames, owned_discs, owned_cues, media_unlocked
+       FROM miniapp_wallets WHERE user_id = $1 LIMIT 1`,
+      [rid]
+    );
+    const row = res.rows[0];
+    if (!row) return { owned: false, isVip: false };
+    if (kind === "media") return { owned: Boolean(row.media_unlocked), isVip: false };
+    if (kind === "frame") {
+      return { owned: normalizeArray(row.owned_frames, VALID_FRAMES_SET).includes(itemId), isVip: false };
+    }
+    if (kind === "disc") {
+      return { owned: normalizeArray(row.owned_discs, VALID_DISCS_SET).includes(itemId), isVip: false };
+    }
+    if (kind === "cue") {
+      return { owned: normalizeArray(row.owned_cues, VALID_CUES_SET).includes(itemId), isVip: false };
+    }
+  } catch {}
+  return { owned: false, isVip: false };
 }
 
 export async function sendGift({
@@ -322,41 +362,78 @@ export async function sendGift({
       };
     }
 
-    // Check if recipient already owns the item (non-VIP)
+    // Prevent duplicate gifting: block if recipient is VIP or already owns this item/subscription.
     const recipientVip = await isVipUser(recipientId);
-    if (!recipientVip) {
-      if (kind === "frame") {
-        const owned = normalizeArray(recipientRow?.owned_frames, VALID_FRAMES_SET);
-        if (owned.includes(itemId)) {
-          await client.query("ROLLBACK");
-          return { ok: false, error: `${recipient.name} يملك هذا الإطار بالفعل.`, status: 409 };
-        }
-        await client.query(
-          `UPDATE miniapp_wallets SET owned_frames = $2::jsonb, updated_at = NOW() WHERE user_id = $1`,
-          [recipientId, JSON.stringify([...owned, itemId])]
-        );
-      } else if (kind === "disc") {
-        const owned = normalizeArray(recipientRow?.owned_discs, VALID_DISCS_SET);
-        if (owned.includes(itemId)) {
-          await client.query("ROLLBACK");
-          return { ok: false, error: `${recipient.name} يملك هذا القرص بالفعل.`, status: 409 };
-        }
-        await client.query(
-          `UPDATE miniapp_wallets SET owned_discs = $2::jsonb, updated_at = NOW() WHERE user_id = $1`,
-          [recipientId, JSON.stringify([...owned, itemId])]
-        );
-      } else if (kind === "cue") {
-        const owned = normalizeArray(recipientRow?.owned_cues, VALID_CUES_SET);
-        if (owned.includes(itemId)) {
-          await client.query("ROLLBACK");
-          return { ok: false, error: `${recipient.name} يملك هذه العصا بالفعل.`, status: 409 };
-        }
-        const nextOwned = owned.includes("basic") ? [...owned, itemId] : ["basic", ...owned, itemId];
-        await client.query(
-          `UPDATE miniapp_wallets SET owned_cues = $2::jsonb, updated_at = NOW() WHERE user_id = $1`,
-          [recipientId, JSON.stringify(nextOwned)]
-        );
+    if (recipientVip) {
+      await client.query("ROLLBACK");
+      return {
+        ok: false,
+        alreadyOwned: true,
+        error: `${recipient.name} لديه حساب VIP ويملك جميع الأغراض والاشتراك بالفعل.`,
+        status: 409,
+      };
+    }
+
+    if (kind === "media") {
+      if (recipientRow?.media_unlocked) {
+        await client.query("ROLLBACK");
+        return {
+          ok: false,
+          alreadyOwned: true,
+          error: `${recipient.name} مفعّل لديه اشتراك الخلفيات والفيديو بالفعل.`,
+          status: 409,
+        };
       }
+      await client.query(
+        `UPDATE miniapp_wallets SET media_unlocked = TRUE, updated_at = NOW() WHERE user_id = $1`,
+        [recipientId]
+      );
+    } else if (kind === "frame") {
+      const owned = normalizeArray(recipientRow?.owned_frames, VALID_FRAMES_SET);
+      if (owned.includes(itemId)) {
+        await client.query("ROLLBACK");
+        return {
+          ok: false,
+          alreadyOwned: true,
+          error: `${recipient.name} معه هذا الغرض بالفعل.`,
+          status: 409,
+        };
+      }
+      await client.query(
+        `UPDATE miniapp_wallets SET owned_frames = $2::jsonb, updated_at = NOW() WHERE user_id = $1`,
+        [recipientId, JSON.stringify([...owned, itemId])]
+      );
+    } else if (kind === "disc") {
+      const owned = normalizeArray(recipientRow?.owned_discs, VALID_DISCS_SET);
+      if (owned.includes(itemId)) {
+        await client.query("ROLLBACK");
+        return {
+          ok: false,
+          alreadyOwned: true,
+          error: `${recipient.name} معه هذا الغرض بالفعل.`,
+          status: 409,
+        };
+      }
+      await client.query(
+        `UPDATE miniapp_wallets SET owned_discs = $2::jsonb, updated_at = NOW() WHERE user_id = $1`,
+        [recipientId, JSON.stringify([...owned, itemId])]
+      );
+    } else if (kind === "cue") {
+      const owned = normalizeArray(recipientRow?.owned_cues, VALID_CUES_SET);
+      if (owned.includes(itemId)) {
+        await client.query("ROLLBACK");
+        return {
+          ok: false,
+          alreadyOwned: true,
+          error: `${recipient.name} معه هذا الغرض بالفعل.`,
+          status: 409,
+        };
+      }
+      const nextOwned = owned.includes("basic") ? [...owned, itemId] : ["basic", ...owned, itemId];
+      await client.query(
+        `UPDATE miniapp_wallets SET owned_cues = $2::jsonb, updated_at = NOW() WHERE user_id = $1`,
+        [recipientId, JSON.stringify(nextOwned)]
+      );
     }
 
     // Deduct coins from sender unless VIP

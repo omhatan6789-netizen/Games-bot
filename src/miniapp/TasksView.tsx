@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  Bot,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -154,6 +155,7 @@ export function TasksView({ t, onWalletUpdated, onToast }: TasksViewProps) {
         <div className="space-y-3">
           {visibleTasks.map((task) => {
             const isGame = task.kind === "game";
+            const isBot = task.kind === "bot";
             const pct = Math.min(100, Math.round((task.progress / Math.max(1, task.goalCount)) * 100));
             const gameReady = !isGame || task.progress >= task.goalCount;
             const busy = claimingId === task.id;
@@ -170,13 +172,17 @@ export function TasksView({ t, onWalletUpdated, onToast }: TasksViewProps) {
                         ? "bg-emerald-500/15 text-emerald-500"
                         : isGame
                           ? "bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-300"
-                          : "bg-violet-500/15 text-violet-600 dark:text-violet-300"
+                          : isBot
+                            ? "bg-sky-500/15 text-sky-600 dark:text-sky-300"
+                            : "bg-violet-500/15 text-violet-600 dark:text-violet-300"
                     }`}
                   >
                     {task.claimed ? (
                       <CheckCircle2 className="h-6 w-6" />
                     ) : isGame ? (
                       <Gamepad2 className="h-6 w-6" />
+                    ) : isBot ? (
+                      <Bot className="h-6 w-6" />
                     ) : (
                       <Users className="h-6 w-6" />
                     )}
@@ -231,7 +237,7 @@ export function TasksView({ t, onWalletUpdated, onToast }: TasksViewProps) {
                         className="flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-violet-200 bg-violet-50 text-xs font-extrabold text-violet-700 transition hover:bg-violet-100 active:scale-[0.98] dark:border-[#3c2d73] dark:bg-[#241a4a] dark:text-violet-100"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
-                        <span>انضمام</span>
+                        <span>{isBot ? "افتح البوت (/start)" : "انضمام"}</span>
                       </button>
                     )}
 

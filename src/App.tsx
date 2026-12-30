@@ -41,6 +41,7 @@ const POOL_STORAGE_KEY = "loki_pool_profile_v2";
 const CUSTOM_AVATAR_KEY = "loki_custom_avatar_v1";
 const CUSTOM_BANNER_KEY = "loki_custom_banner_v1";
 const WIN_POINTS_STORAGE_KEY = "loki_win_points_v1";
+const LB_RESET_AT_KEY = "loki_lb_reset_at";
 const DEFAULT_BOT_USERNAME = "Lokigamessbot";
 
 function loadLocalWinPoints(): Record<string, number> {
@@ -324,6 +325,16 @@ export default function App() {
         if (res.ok) {
           const data = (await res.json()) as MiniAppBootstrap;
           if (data?.ok) {
+            if (data.leaderboardResetAt) {
+              try {
+                const seen = window.localStorage.getItem(LB_RESET_AT_KEY);
+                if (seen !== data.leaderboardResetAt) {
+                  window.localStorage.setItem(LB_RESET_AT_KEY, data.leaderboardResetAt);
+                  window.localStorage.removeItem(WIN_POINTS_STORAGE_KEY);
+                  setLocalWins({});
+                }
+              } catch {}
+            }
             setBootstrap({
               ...data,
               botUsername: data.botUsername || DEFAULT_BOT_USERNAME,
@@ -362,6 +373,16 @@ export default function App() {
       if (res.ok) {
         const data = (await res.json()) as LeaderboardResponse;
         if (data?.ok) {
+          if (data.leaderboardResetAt) {
+            try {
+              const seen = window.localStorage.getItem(LB_RESET_AT_KEY);
+              if (seen !== data.leaderboardResetAt) {
+                window.localStorage.setItem(LB_RESET_AT_KEY, data.leaderboardResetAt);
+                window.localStorage.removeItem(WIN_POINTS_STORAGE_KEY);
+                setLocalWins({});
+              }
+            } catch {}
+          }
           setTopLeaderboard(data.leaderboard || []);
           setTopMe(data.me ?? null);
           if (gameId === "all") {
@@ -550,6 +571,17 @@ export default function App() {
     if (tgApp?.isVersionAtLeast?.("6.1")) tgApp.HapticFeedback?.impactOccurred?.("medium");
     const targetBot = bootstrap.botUsername || DEFAULT_BOT_USERNAME;
     const url = `https://t.me/${targetBot}?startgroup=true`;
+    if (tgApp?.openTelegramLink) {
+      tgApp.openTelegramLink(url);
+    } else {
+      window.location.href = url;
+    }
+  };
+
+  const handleOpenDeveloper = () => {
+    const tgApp = window.Telegram?.WebApp;
+    if (tgApp?.isVersionAtLeast?.("6.1")) tgApp.HapticFeedback?.impactOccurred?.("light");
+    const url = "https://t.me/nawaf_sama";
     if (tgApp?.openTelegramLink) {
       tgApp.openTelegramLink(url);
     } else {
@@ -821,9 +853,9 @@ export default function App() {
                   rank: myRank,
                   points: myPoints,
                   balance: myBalance,
-                  friends: 0,
                 }}
                 onAddBot={handleAddBotToGroup}
+                onOpenDeveloper={handleOpenDeveloper}
                 onOpenSheet={setSheet}
                 onOpenGame={(gameId) => {
                   setLaunchRoomId(null);
@@ -897,6 +929,7 @@ export default function App() {
                 onBuyCue={handleBuyCue}
                 onEquipCue={handleEquipCue}
                 onOpenBuyCoins={() => setBuyCoinsOpen(true)}
+                onUnlockMedia={handleUnlockMedia}
                 onWalletUpdated={applyServerWallet}
                 onToast={showToast}
               />

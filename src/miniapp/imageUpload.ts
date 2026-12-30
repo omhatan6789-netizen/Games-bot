@@ -145,6 +145,7 @@ export function isVideoMediaUrl(url?: string | null): boolean {
   if (!url || typeof url !== "string") return false;
   const trimmed = url.trim().toLowerCase();
   if (trimmed.startsWith("data:video/")) return true;
+  if (/[?&]t=video(&|#|$)/.test(trimmed)) return true;
   return /\.(mp4|webm)(\?|#|$)/.test(trimmed);
 }
 

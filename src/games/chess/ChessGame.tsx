@@ -4,6 +4,7 @@ import { GameEndScreen } from "../../miniapp/GameEndScreen";
 import { useGameReward } from "../../miniapp/GameRewardContext";
 import { useOnlineMatch } from "../../miniapp/OnlineMatchContext";
 import { PlayerAvatar } from "../../miniapp/PlayerAvatar";
+import { PlayerBannerBg } from "../../miniapp/PlayerBannerBg";
 import { SurrenderConfirmModal } from "../../miniapp/SurrenderConfirmModal";
 import { ChessPieceSvg } from "./ChessPieces";
 import {
@@ -470,42 +471,58 @@ export function ChessGame({
       className="loki-wood-bg relative flex h-dvh w-full flex-col items-center justify-center overflow-hidden px-2 text-[#f6ead7] select-none"
       dir="ltr"
     >
-      {/* Top Bot Row */}
+      {/* Top Opponent Row */}
       <header
-        className={`absolute inset-x-2 top-2.5 z-20 mx-auto flex max-w-[440px] items-center justify-between gap-2 px-2 transition-all duration-500 ${
+        className={`absolute inset-x-2 top-2.5 z-20 mx-auto max-w-[440px] px-2 transition-all duration-500 ${
           isGameOver
             ? "pointer-events-none -translate-y-4 opacity-0"
             : "translate-y-0 opacity-100"
         }`}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <PlayerAvatar
-            name={oppName}
-            photoUrl={oppAvatar}
-            frameId={oppFrameId}
-            isBot={!isOnline}
-            size="sm"
-            className="ring-2 ring-[#c99c62]/45 !bg-[#2b1a0e]"
-          />
-          <div className="min-w-0">
-            <p className="truncate text-[14px] font-extrabold leading-tight text-[#f7ebda]">
-              {oppName}
-            </p>
-            {oppAdv > 0 && (
-              <span className="text-[11px] font-extrabold text-[#d5b38a] tabular-nums">
-                +{oppAdv}
-              </span>
-            )}
-          </div>
-        </div>
+        {(() => {
+          const oppBanner = isOnline ? online.opponent?.bannerUrl || null : null;
+          return (
+            <div
+              className={`relative flex items-center justify-between gap-2 overflow-hidden rounded-2xl transition-all ${
+                oppBanner ? "border border-[#d7ab71]/35 px-3 py-2 shadow-lg shadow-black/35" : ""
+              }`}
+            >
+              <PlayerBannerBg
+                src={oppBanner}
+                className="opacity-100"
+                overlayClassName="bg-gradient-to-r from-[#180e08]/62 via-[#180e08]/42 to-[#180e08]/72"
+              />
+              <div className="relative z-10 flex min-w-0 items-center gap-2">
+                <PlayerAvatar
+                  name={oppName}
+                  photoUrl={oppAvatar}
+                  frameId={oppFrameId}
+                  isBot={!isOnline}
+                  size="sm"
+                  className="ring-2 ring-[#c99c62]/45 !bg-[#2b1a0e]"
+                />
+                <div className="min-w-0">
+                  <p className="truncate text-[14px] font-extrabold leading-tight text-[#f7ebda] drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]">
+                    {oppName}
+                  </p>
+                  {oppAdv > 0 && (
+                    <span className="text-[11px] font-extrabold text-[#d5b38a] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">
+                      +{oppAdv}
+                    </span>
+                  )}
+                </div>
+              </div>
 
-        <span
-          className={`shrink-0 text-[21px] font-extrabold tracking-tight tabular-nums ${
-            state.turn === oppColor && !isGameOver ? "text-[#f8ebda]" : "text-[#c4ad92]"
-          }`}
-        >
-          {formatClock(oppTime)}
-        </span>
+              <span
+                className={`relative z-10 shrink-0 text-[21px] font-extrabold tracking-tight tabular-nums drop-shadow-[0_1px_5px_rgba(0,0,0,0.75)] ${
+                  state.turn === oppColor && !isGameOver ? "text-[#f8ebda]" : "text-[#c4ad92]"
+                }`}
+              >
+                {formatClock(oppTime)}
+              </span>
+            </div>
+          );
+        })()}
       </header>
 
       {/* Carved Walnut Framed Chessboard matching IMG_8198 */}
@@ -696,59 +713,54 @@ export function ChessGame({
             : "translate-y-0 opacity-100"
         }`}
       >
-        <div
-          className={`relative flex items-center justify-between gap-2 overflow-hidden rounded-2xl transition-all ${
-            customBanner
-              ? "border border-[#d7ab71]/35 px-3 py-2 shadow-lg shadow-black/35"
-              : ""
-          }`}
-        >
-          {customBanner && (
-            <>
-              <img
-                src={customBanner}
-                alt=""
-                className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
+        {(() => {
+          const myBanner = online.isSpectator
+            ? online.me?.bannerUrl || null
+            : (isOnline ? online.me?.bannerUrl : null) || customBanner;
+          return (
+            <div
+              className={`relative flex items-center justify-between gap-2 overflow-hidden rounded-2xl transition-all ${
+                myBanner
+                  ? "border border-[#d7ab71]/35 px-3 py-2 shadow-lg shadow-black/35"
+                  : ""
+              }`}
+            >
+              <PlayerBannerBg
+                src={myBanner}
+                className="opacity-100"
+                overlayClassName="bg-gradient-to-r from-[#180e08]/62 via-[#180e08]/42 to-[#180e08]/72"
               />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0"
-                style={{
-                  background:
-                    "linear-gradient(90deg, rgba(24,14,8,0.62) 0%, rgba(24,14,8,0.42) 55%, rgba(24,14,8,0.72) 100%)",
-                }}
-              />
-            </>
-          )}
 
-          <div className="relative z-10 flex min-w-0 items-center gap-2.5">
-            <PlayerAvatar
-              name={playerName}
-              photoUrl={playerAvatar}
-              frameId={playerFrameId}
-              size="sm"
-              className="ring-2 ring-[#c99c62]/45 !bg-[#2b1a0e]"
-            />
-            <div className="min-w-0">
-              <p className="truncate text-[14px] font-extrabold leading-tight text-[#f7ebda] drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]">
-                {playerName || "انت"}
-              </p>
-              {myAdv > 0 && (
-                <span className="text-[11px] font-extrabold text-[#f2cb8b] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">
-                  +{myAdv}
-                </span>
-              )}
+              <div className="relative z-10 flex min-w-0 items-center gap-2.5">
+                <PlayerAvatar
+                  name={playerName}
+                  photoUrl={playerAvatar}
+                  frameId={playerFrameId}
+                  size="sm"
+                  className="ring-2 ring-[#c99c62]/45 !bg-[#2b1a0e]"
+                />
+                <div className="min-w-0">
+                  <p className="truncate text-[14px] font-extrabold leading-tight text-[#f7ebda] drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]">
+                    {playerName || "انت"}
+                  </p>
+                  {myAdv > 0 && (
+                    <span className="text-[11px] font-extrabold text-[#f2cb8b] tabular-nums drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">
+                      +{myAdv}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <span
+                className={`relative z-10 shrink-0 text-[21px] font-extrabold tracking-tight tabular-nums drop-shadow-[0_1px_5px_rgba(0,0,0,0.75)] ${
+                  state.turn === myColor && !isGameOver ? "text-[#f8ebda]" : "text-[#d5be9e]"
+                }`}
+              >
+                {formatClock(myTime)}
+              </span>
             </div>
-          </div>
-
-          <span
-            className={`relative z-10 shrink-0 text-[21px] font-extrabold tracking-tight tabular-nums drop-shadow-[0_1px_5px_rgba(0,0,0,0.75)] ${
-              state.turn === myColor && !isGameOver ? "text-[#f8ebda]" : "text-[#d5be9e]"
-            }`}
-          >
-            {formatClock(myTime)}
-          </span>
-        </div>
+          );
+        })()}
 
         <div className="flex items-center justify-between">
           <button

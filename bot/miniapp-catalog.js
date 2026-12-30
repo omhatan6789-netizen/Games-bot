@@ -187,10 +187,14 @@ export const ITEM_KIND_LABELS_AR = {
   frame: "إطار أفاتار",
   disc: "قرص كونكت فور",
   cue: "عصا بلياردو",
+  media: "حزمة الخلفيات والفيديو",
 };
 
 export function getItemPrice(kind, itemId) {
   if (typeof itemId !== "string" || !itemId) return null;
+  if (kind === "media" && itemId === "media_unlock") {
+    return MEDIA_UNLOCK_PRICE;
+  }
   if (kind === "frame" && Object.hasOwn(FRAME_PRICES, itemId)) {
     return FRAME_PRICES[itemId];
   }
@@ -205,5 +209,6 @@ export function getItemPrice(kind, itemId) {
 
 export function getItemLabel(kind, itemId, fallback = "") {
   if (typeof fallback === "string" && fallback.trim()) return fallback.trim().slice(0, 60);
+  if (kind === "media") return "حزمة الخلفيات والفيديو والصور المتحركة";
   return ITEM_LABELS_AR[kind]?.[itemId] || itemId;
 }
