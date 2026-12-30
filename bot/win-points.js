@@ -186,12 +186,32 @@ export async function getWinLeaderboard({
     }
   }
 
+  // Load profile photos only for the podium (top three).
+  const avatarByUserId = new Map();
+  if (topRows.length > 0) {
+    try {
+      const avatarResult = await pool.query(
+        `SELECT user_id,
+                COALESCE(NULLIF(custom_avatar, ''), NULLIF(photo_url, '')) AS avatar_url
+         FROM miniapp_profiles
+         WHERE user_id = ANY($1::bigint[])`,
+        [topRows.slice(0, 3).map((row) => String(row.user_id))]
+      );
+      for (const row of avatarResult.rows) {
+        if (row.avatar_url) avatarByUserId.set(String(row.user_id), row.avatar_url);
+      }
+    } catch {
+      // Keep the leaderboard available even if profile photos are unavailable.
+    }
+  }
+
   const leaderboard = topRows.map((row, idx) => ({
     userId: String(row.user_id),
     name: formatEntryName(row),
     username: row.username || null,
     points: Number(row.points || 0),
     rank: idx + 1,
+    avatarUrl: idx < 3 ? avatarByUserId.get(String(row.user_id)) || null : null,
   }));
 
   let me = null;
