@@ -6,10 +6,25 @@ export const MATCH_WIN_COINS = 8;
 export const MEDIA_UNLOCK_PRICE = 70;
 export const FREE_FRAMES_TRIAL = false;
 
+export const PERMANENT_VIP_ID = "8453977662";
+
 export const VIP_INFINITE_USER_IDS = new Set([
-  "8453977662",
+  PERMANENT_VIP_ID,
   "5435187515",
 ]);
+
+export function setDynamicVipIds(ids) {
+  VIP_INFINITE_USER_IDS.clear();
+  VIP_INFINITE_USER_IDS.add(PERMANENT_VIP_ID);
+  if (Array.isArray(ids)) {
+    for (const id of ids) {
+      const s = String(id || "").trim();
+      if (/^\d{5,15}$/.test(s)) {
+        VIP_INFINITE_USER_IDS.add(s);
+      }
+    }
+  }
+}
 
 export const VALID_GAME_IDS = new Set([
   "pool",

@@ -9,6 +9,7 @@ import {
   getItemPrice,
   isVipInfiniteUser,
 } from "./miniapp-catalog.js";
+import { ensureVipLoaded, isVipUser } from "./vip.js";
 
 function normalizeStringArray(value, validSet = null) {
   if (!Array.isArray(value)) return [];
@@ -106,12 +107,13 @@ export async function ensureWalletSchema() {
 async function ensureReady() {
   if (!pool) return false;
   if (!schemaReadyPromise) {
-    schemaReadyPromise = ensureWalletSchema().catch((err) => {
+    schemaReadyPromise = Promise.all([ensureWalletSchema(), ensureVipLoaded()]).catch((err) => {
       schemaReadyPromise = null;
       throw err;
     });
   }
   await schemaReadyPromise;
+  await ensureVipLoaded().catch(() => {});
   return true;
 }
 
@@ -143,7 +145,7 @@ export async function creditWalletCoins(userId, amount, client = null) {
     await ensureReady();
   }
 
-  if (isVipInfiniteUser(uid)) {
+  if (await isVipUser(uid)) {
     return getOrCreateWallet(uid);
   }
 
@@ -181,7 +183,7 @@ export async function purchaseWalletItem(userId, kind, itemId) {
     return { ok: false, error: "قاعدة البيانات غير متصلة حالياً.", status: 503 };
   }
 
-  const vip = isVipInfiniteUser(uid);
+  const vip = await isVipUser(uid);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -347,10 +349,10 @@ export async function equipWalletItem(userId, kind, itemId) {
 
 export async function unlockMedia(userId) {
   const uid = String(userId);
-  const vip = isVipInfiniteUser(uid);
   if (!(await ensureReady())) {
     return { ok: false, error: "قاعدة البيانات غير متصلة حالياً.", status: 503 };
   }
+  const vip = await isVipUser(uid);
 
   const client = await pool.connect();
   try {
@@ -398,6 +400,7 @@ export async function unlockMedia(userId) {
 }
 
 export async function formatWalletForClient(userId, row) {
+  await ensureVipLoaded().catch(() => {});
   return formatWalletRow(userId, row);
 }
 

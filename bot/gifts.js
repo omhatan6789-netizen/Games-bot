@@ -6,8 +6,8 @@ import {
   ITEM_KIND_LABELS_AR,
   getItemLabel,
   getItemPrice,
-  isVipInfiniteUser,
 } from "./miniapp-catalog.js";
+import { isVipUser } from "./vip.js";
 import { formatWalletForClient } from "./wallet.js";
 
 let schemaReadyPromise = null;
@@ -289,7 +289,7 @@ export async function sendGift({
 
   const senderId = String(sender.id);
   const recipientId = String(recipient.userId);
-  const vip = isVipInfiniteUser(senderId);
+  const vip = await isVipUser(senderId);
   const senderName = cleanDisplayName(sender.first_name, sender.last_name, sender.username, senderId);
   const label = getItemLabel(kind, itemId, itemName);
 
@@ -323,7 +323,7 @@ export async function sendGift({
     }
 
     // Check if recipient already owns the item (non-VIP)
-    const recipientVip = isVipInfiniteUser(recipientId);
+    const recipientVip = await isVipUser(recipientId);
     if (!recipientVip) {
       if (kind === "frame") {
         const owned = normalizeArray(recipientRow?.owned_frames, VALID_FRAMES_SET);

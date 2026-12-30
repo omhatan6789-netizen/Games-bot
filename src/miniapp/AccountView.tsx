@@ -9,6 +9,7 @@ import {
   Gift,
   Globe,
   ImagePlus,
+  Lock,
   MessageCircle,
   Moon,
   Package,
@@ -141,12 +142,15 @@ export function AccountView({
     const inputEl = e.currentTarget;
     const file = inputEl.files?.[0];
     if (!file) return;
+    if (!canUseAnimated) {
+      inputEl.value = "";
+      onToast(
+        `إضافة الخلفيات ضمن حزمة الخلفيات والفيديو والصور المتحركة (${MEDIA_UNLOCK_PRICE} عملة لمرة واحدة للأبد)`
+      );
+      return;
+    }
     try {
       if (isVideoFile(file) || isGifFile(file)) {
-        if (!canUseAnimated) {
-          onToast(`يلزم تفعيل ميزة الفيديو والصور المتحركة (${MEDIA_UNLOCK_PRICE} عملة) أولاً`);
-          return;
-        }
         const dataUrl = await readAnimatedMediaFile(file, "banner");
         onChangeCustomBanner(dataUrl);
         onToast("تم تحديث الخلفية المتحركة");
@@ -165,7 +169,7 @@ export function AccountView({
   const handleUnlockClick = async () => {
     if (!onUnlockMedia || canUseAnimated || unlockingMedia) return;
     if (!isInfinite && coins < MEDIA_UNLOCK_PRICE) {
-      onToast(`رصيدك غير كافٍ، تحتاج ${MEDIA_UNLOCK_PRICE} عملة لتفعيل الميزة`);
+      onToast(`رصيدك غير كافٍ، تحتاج ${MEDIA_UNLOCK_PRICE} عملة لتفعيل الحزمة لمرة واحدة`);
       return;
     }
     setUnlockingMedia(true);
@@ -197,7 +201,8 @@ export function AccountView({
       <input
         id="loki-banner-upload"
         type="file"
-        accept={canUseAnimated ? "image/*,video/mp4,video/webm" : "image/png,image/jpeg,image/jpg,image/webp"}
+        accept="image/*,video/mp4,video/webm"
+        disabled={!canUseAnimated}
         className="sr-only"
         onChange={handleBannerFile}
       />
@@ -388,17 +393,36 @@ export function AccountView({
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           )}
-          <label
-            htmlFor="loki-banner-upload"
-            className={`inline-flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-full border px-3.5 text-[11px] font-extrabold backdrop-blur-md transition active:scale-95 ${
-              customBanner
-                ? "border-white/25 bg-black/45 text-white hover:bg-black/65"
-                : "border-violet-200 bg-white/85 text-violet-700 hover:bg-violet-50 dark:border-[#342764] dark:bg-[#191233]/85 dark:text-violet-200 dark:hover:bg-[#231947]"
-            }`}
-          >
-            <ImagePlus className="h-3.5 w-3.5" />
-            <span>{customBanner ? "تغيير الخلفية" : "إضافة خلفية"}</span>
-          </label>
+          {canUseAnimated ? (
+            <label
+              htmlFor="loki-banner-upload"
+              className={`inline-flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-full border px-3.5 text-[11px] font-extrabold backdrop-blur-md transition active:scale-95 ${
+                customBanner
+                  ? "border-white/25 bg-black/45 text-white hover:bg-black/65"
+                  : "border-violet-200 bg-white/85 text-violet-700 hover:bg-violet-50 dark:border-[#342764] dark:bg-[#191233]/85 dark:text-violet-200 dark:hover:bg-[#231947]"
+              }`}
+            >
+              <ImagePlus className="h-3.5 w-3.5" />
+              <span>{customBanner ? "تغيير الخلفية" : "إضافة خلفية"}</span>
+            </label>
+          ) : (
+            <button
+              type="button"
+              onClick={handleUnlockClick}
+              disabled={unlockingMedia}
+              className={`inline-flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-full border px-3 text-[11px] font-extrabold backdrop-blur-md transition active:scale-95 disabled:opacity-50 ${
+                customBanner
+                  ? "border-amber-300/50 bg-black/55 text-amber-200 hover:bg-black/70"
+                  : "border-amber-400/50 bg-amber-400/15 text-amber-700 hover:bg-amber-400/25 dark:border-amber-400/40 dark:bg-amber-400/15 dark:text-amber-200"
+              }`}
+            >
+              <Lock className="h-3 w-3" />
+              <span>{customBanner ? "تغيير الخلفية" : "إضافة خلفية"}</span>
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-400/25 px-1.5 py-0.5 text-[10px] font-black tabular-nums">
+                {MEDIA_UNLOCK_PRICE}
+              </span>
+            </button>
+          )}
         </div>
       </section>
 
@@ -438,14 +462,14 @@ export function AccountView({
           </span>
           <div className="min-w-0">
             <p className="text-sm font-extrabold text-slate-900 dark:text-white">
-              فيديو وصور متحركة للأفاتار والخلفية
+              حزمة الخلفيات والفيديو والصور المتحركة
             </p>
             <p className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-violet-200/65">
               {canUseAnimated
                 ? isInfinite
-                  ? "مفعّل مجاناً لحسابك الـ VIP (حتى 20 ثانية)"
-                  : "مفعّل على حسابك (GIF أو MP4 حتى 20 ثانية)"
-                : `تفعيل لمرة واحدة بـ ${MEDIA_UNLOCK_PRICE} عملة لدعم الفيديو و GIF حتى 20 ثانية`}
+                  ? "مفعّلة مجاناً لحسابك الـ VIP (خلفيات + GIF + فيديو حتى 20 ثانية)"
+                  : "مفعّلة لحسابك مدى الحياة (غيّر الخلفية والفيديو و GIF حتى 20 ثانية مجاناً بأي وقت)"
+                : `دفع مرة واحدة فقط (${MEDIA_UNLOCK_PRICE} عملة) لفتح الخلفيات والصور المتحركة والفيديو (حتى 20 ثانية) للأبد — بعدها غيّرها مجاناً بأي وقت`}
             </p>
           </div>
         </div>

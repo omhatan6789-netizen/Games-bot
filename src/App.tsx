@@ -15,7 +15,6 @@ import {
   MATCH_WIN_COINS,
   SHOP_DISCS,
   SHOP_FRAMES,
-  isVipInfiniteUser,
   loadShopState,
   saveShopState,
   type ShopDiscItem,
@@ -273,15 +272,6 @@ export default function App() {
     const user = tg?.initDataUnsafe?.user;
     if (user) {
       setTgUser(user);
-      if (isVipInfiniteUser(user.id)) {
-        setShopState((prev) => ({
-          ...prev,
-          isInfinite: true,
-          ownedFrames: ALL_FRAME_IDS,
-          ownedDiscs: ALL_DISC_IDS,
-          ownedCues: ALL_CUE_IDS,
-        }));
-      }
     }
 
     const urlStartApp = new URLSearchParams(window.location.search).get("startapp");
@@ -432,6 +422,21 @@ export default function App() {
       if (res.ok) {
         const data = (await res.json()) as { ok?: boolean; profile?: ProfileState };
         if (data?.ok && data.profile) applyServerProfile(data.profile, false);
+      } else {
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          requiresMediaUnlock?: boolean;
+        } | null;
+        if (data?.requiresMediaUnlock && patch.customBanner) {
+          const fallbackBanner = serverProfile?.customBanner ?? null;
+          setCustomBanner(fallbackBanner);
+          try {
+            if (fallbackBanner) window.localStorage.setItem(CUSTOM_BANNER_KEY, fallbackBanner);
+            else window.localStorage.removeItem(CUSTOM_BANNER_KEY);
+          } catch {}
+        }
+        if (data?.error) showToast(data.error);
       }
     } catch {}
   };
@@ -532,7 +537,7 @@ export default function App() {
         return false;
       }
       if (data.wallet) applyServerWallet(data.wallet);
-      showToast("تم تفعيل الصور المتحركة والفيديو لحسابك!");
+      showToast("تم تفعيل الحزمة مدى الحياة! يمكنك الآن إضافة وتغيير الخلفيات والفيديو مجاناً بأي وقت.");
       return true;
     } catch {
       showToast("تعذّر الاتصال بالسيرفر حالياً.");
@@ -552,7 +557,7 @@ export default function App() {
     }
   };
 
-  const isInfinite = Boolean(shopState.isInfinite || isVipInfiniteUser(tgUser?.id));
+  const isInfinite = Boolean(shopState.isInfinite);
 
   const handleBuyFrame = (frame: ShopFrameItem): boolean => {
     if (shopState.ownedFrames.includes(frame.id)) return true;

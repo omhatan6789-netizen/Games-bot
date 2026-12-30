@@ -66,6 +66,7 @@ import {
   incrementGameTaskProgress,
   listActiveTasksForUser,
 } from "./bot/tasks.js";
+import { ensureVipSchema } from "./bot/vip.js";
 import {
   ensureInlineMatchesSchema,
   getMatchRoom,
@@ -146,6 +147,7 @@ async function initSchemas() {
     ["image_quiz", ensureImageQuizSchema],
     ["demon_nawaf", ensureDemonNawafSchema],
     ["star_payments", ensureStarPaymentsSchema],
+    ["miniapp_vip_users", ensureVipSchema],
     ["miniapp_wallets", ensureWalletSchema],
     ["miniapp_game_wins", ensureWinPointsSchema],
     ["miniapp_profiles", ensureProfilesSchema],
@@ -325,6 +327,20 @@ async function startServer() {
       return;
     }
     try {
+      const hasBannerUpdate = Object.hasOwn(req.body || {}, "customBanner");
+      const settingNonEmptyBanner =
+        hasBannerUpdate && req.body.customBanner !== null && req.body.customBanner !== "";
+      if (settingNonEmptyBanner) {
+        const wallet = await getOrCreateWallet(verifiedUser.id);
+        if (!wallet.mediaUnlocked && !wallet.isInfinite) {
+          res.status(403).json({
+            ok: false,
+            error: "إضافة الخلفيات ضمن حزمة الخلفيات والفيديو والصور المتحركة (70 عملة لمرة واحدة).",
+            requiresMediaUnlock: true,
+          });
+          return;
+        }
+      }
       const profile = await updateProfilePreferences(verifiedUser.id, {
         lang: req.body?.lang,
         theme: req.body?.theme,
@@ -332,7 +348,7 @@ async function startServer() {
         ...(Object.hasOwn(req.body || {}, "customAvatar")
           ? { customAvatar: req.body.customAvatar }
           : {}),
-        ...(Object.hasOwn(req.body || {}, "customBanner")
+        ...(hasBannerUpdate
           ? { customBanner: req.body.customBanner }
           : {}),
       });

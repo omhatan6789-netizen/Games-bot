@@ -1,6 +1,7 @@
 import { InlineKeyboard } from "grammy";
 import { pool } from "./db.js";
 import { isValidMiniGameId } from "./miniapp-catalog.js";
+import { addVipUser, listVipUsers, removeVipUser } from "./vip.js";
 import { creditWalletCoins } from "./wallet.js";
 
 export const TASKS_OWNER_ID = "8453977662";
@@ -30,7 +31,7 @@ const GAME_NAME_TO_ID = Object.fromEntries(
 
 let schemaReadyPromise = null;
 // In-memory pending prompt state per authorized admin user ID (private chat only)
-const pendingAdminPrompts = new Map(); // userId -> { action: "add_admin" | "remove_admin" | "add_game" | "add_channel", at: number }
+const pendingAdminPrompts = new Map(); // userId -> { action: "add_admin" | "remove_admin" | "add_vip" | "remove_vip", at: number }
 
 export async function ensureTasksSchema() {
   if (!pool) return;
@@ -166,9 +167,29 @@ function buildMenuKeyboard(owner) {
   if (owner) {
     kb.row()
       .text("👤 إضافة مسؤول", "tk:add_admin")
-      .text("🚫 إزالة مسؤول", "tk:rem_admin");
+      .text("🚫 إزالة مسؤول", "tk:rem_admin")
+      .row()
+      .text("👑 قائمة الـ VIP", "tk:vip_list")
+      .row()
+      .text("➕ إضافة VIP", "tk:vip_add")
+      .text("🚫 حذف VIP", "tk:vip_rem");
   }
   return kb;
+}
+
+function buildVipListPayload(vips) {
+  const lines = [`👑 قائمة حسابات الـ VIP الحالية (${vips.length}):`, ""];
+  const kb = new InlineKeyboard();
+  for (const v of vips) {
+    const userPart = v.username ? ` (@${v.username})` : "";
+    const tag = v.permanent ? " — المالك (دائم)" : "";
+    lines.push(`• ${v.name}${userPart}\n  ID: ${v.userId}${tag}`);
+    if (!v.permanent) {
+      kb.text(`🗑 إزالة ${v.name.slice(0, 18)} (${v.userId})`, `tk:vip_del:${v.userId}`).row();
+    }
+  }
+  kb.text("➕ إضافة VIP", "tk:vip_add").text("🔄 تحديث", "tk:vip_list");
+  return { text: lines.join("\n"), reply_markup: kb };
 }
 
 function getChannelHelpText() {
@@ -353,6 +374,35 @@ export async function handleTasksBotMessage(ctx) {
       }
       return true;
     }
+
+    if (pending.action === "add_vip" || pending.action === "remove_vip") {
+      if (!owner) return true; // silent ignore for non-owner
+      if (pending.action === "add_vip") {
+        const result = await addVipUser(text, uid, process.env.BOT_TOKEN);
+        if (!result.ok) {
+          await ctx.reply(`❌ ${result.error}`);
+          return true;
+        }
+        const u = result.user;
+        const label = u.username ? `${u.name} (@${u.username})` : u.name;
+        const msg = result.alreadyVip
+          ? `ℹ️ الحساب ${label}\nID: ${u.userId}\nهو بالفعل ضمن قائمة الـ VIP.`
+          : `✅ تمت إضافة الحساب إلى الـ VIP بنجاح!\n• الحساب: ${label}\n• ID: ${u.userId}\n\nالتأثير فوري ومحفوظ في قاعدة البيانات.`;
+        await ctx.reply(msg, { reply_markup: buildMenuKeyboard(true) });
+        return true;
+      } else {
+        const result = await removeVipUser(text, process.env.BOT_TOKEN);
+        if (!result.ok) {
+          await ctx.reply(`❌ ${result.error}`);
+          return true;
+        }
+        await ctx.reply(
+          `✅ تمت إزالة الحساب ${result.userId} من قائمة الـ VIP.\nعاد حسابه عادياً فوراً.`,
+          { reply_markup: buildMenuKeyboard(true) }
+        );
+        return true;
+      }
+    }
   }
 
   if (text === ".المهام" || text === ".مهام") {
@@ -495,6 +545,71 @@ export async function handleTasksBotCallback(ctx) {
         { parse_mode: "Markdown" }
       );
       return true;
+    }
+
+    if (
+      data === "tk:vip_list" ||
+      data === "tk:vip_add" ||
+      data === "tk:vip_rem" ||
+      data.startsWith("tk:vip_del:")
+    ) {
+      // Strictly owner-only! Silent ignore for delegated task admins & others
+      if (!owner) {
+        await ctx.answerCallbackQuery();
+        return true;
+      }
+
+      if (data === "tk:vip_list") {
+        const vips = await listVipUsers();
+        const payload = buildVipListPayload(vips);
+        await ctx.answerCallbackQuery();
+        await ctx.reply(payload.text, { reply_markup: payload.reply_markup });
+        return true;
+      }
+
+      if (data === "tk:vip_add") {
+        pendingAdminPrompts.set(uid, { action: "add_vip", at: Date.now() });
+        await ctx.answerCallbackQuery();
+        await ctx.reply("👑 أرسل الآن آيدي الحساب الرقمي أو @username لإضافته إلى الـ VIP:");
+        return true;
+      }
+
+      if (data === "tk:vip_rem") {
+        const vips = await listVipUsers();
+        const removable = vips.filter((v) => !v.permanent);
+        pendingAdminPrompts.set(uid, { action: "remove_vip", at: Date.now() });
+        await ctx.answerCallbackQuery();
+        if (!removable.length) {
+          await ctx.reply("ℹ️ لا توجد حسابات VIP قابلة للحذف حالياً (فقط المالك الأساسي).");
+          return true;
+        }
+        const kb = new InlineKeyboard();
+        for (const v of removable.slice(0, 20)) {
+          kb.text(`🗑 ${v.name.slice(0, 18)} (${v.userId})`, `tk:vip_del:${v.userId}`).row();
+        }
+        await ctx.reply(
+          "اختر الحساب الذي تريد حذفه من الـ VIP، أو أرسل الآيدي الرقمي / @username مباشرة:",
+          { reply_markup: kb }
+        );
+        return true;
+      }
+
+      if (data.startsWith("tk:vip_del:")) {
+        const targetId = data.slice("tk:vip_del:".length).trim();
+        const result = await removeVipUser(targetId, process.env.BOT_TOKEN);
+        if (!result.ok) {
+          await ctx.answerCallbackQuery({ text: result.error, show_alert: true });
+          return true;
+        }
+        await ctx.answerCallbackQuery({ text: "تم حذف الحساب من الـ VIP ✅" });
+        const vips = await listVipUsers();
+        const payload = buildVipListPayload(vips);
+        await ctx.reply(
+          `✅ تمت إزالة الحساب ${targetId} من الـ VIP.\n\n${payload.text}`,
+          { reply_markup: payload.reply_markup }
+        );
+        return true;
+      }
     }
 
     await ctx.answerCallbackQuery();
