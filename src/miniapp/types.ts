@@ -15,6 +15,7 @@ export interface LeaderboardEntry {
   name: string;
   username: string | null;
   points: number;
+  avatarUrl?: string | null;
   rank: number;
 }
 
