@@ -122,8 +122,8 @@ export function TopView({
           <section className="grid grid-cols-3 items-end gap-2.5 pt-2">
             {/* 2nd Place */}
             <div className="flex flex-col items-center rounded-3xl border border-violet-200/80 bg-white/95 px-2.5 py-4 dark:border-[#30245c] dark:bg-[#191233]/95">
-              <div className="flex h-14 w-14 items-center justify-center rounded-full bg-violet-100 text-lg font-extrabold text-violet-700 ring-2 ring-slate-300 dark:bg-[#2a1f52] dark:text-white dark:ring-slate-400/50">
-                {second ? initials(second.name) : "—"}
+              <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-full bg-violet-100 text-lg font-extrabold text-violet-700 ring-2 ring-slate-300 dark:bg-[#2a1f52] dark:text-white dark:ring-slate-400/50">
+                {second?.avatarUrl ? <img src={second.avatarUrl} alt="" className="h-full w-full object-cover" /> : second ? initials(second.name) : "—"}
               </div>
               <span className="mt-2 text-[11px] font-bold text-slate-400 tabular-nums">#2</span>
               <p className="mt-0.5 max-w-full truncate text-xs font-bold text-slate-900 dark:text-white">
@@ -141,8 +141,8 @@ export function TopView({
 
             {/* 1st Place */}
             <div className="flex flex-col items-center rounded-3xl border border-violet-400/50 bg-white px-2.5 py-6 shadow-sm dark:border-violet-400/50 dark:bg-[#23194a] dark:shadow-none">
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-violet-500/15 text-xl font-extrabold text-violet-600 ring-2 ring-violet-400 dark:text-violet-200">
-                {first ? initials(first.name) : <Trophy className="h-7 w-7" />}
+              <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-full bg-violet-500/15 text-xl font-extrabold text-violet-600 ring-2 ring-violet-400 dark:text-violet-200">
+                {first?.avatarUrl ? <img src={first.avatarUrl} alt="" className="h-full w-full object-cover" /> : first ? initials(first.name) : <Trophy className="h-7 w-7" />}
               </div>
               <span className="mt-2 text-xs font-extrabold text-violet-600 dark:text-violet-300 tabular-nums">
                 #1
@@ -162,8 +162,8 @@ export function TopView({
 
             {/* 3rd Place */}
             <div className="flex flex-col items-center rounded-3xl border border-violet-200/80 bg-white/95 px-2.5 py-4 dark:border-[#30245c] dark:bg-[#191233]/95">
-              <div className="flex h-14 w-14 items-center justify-center rounded-full bg-violet-100 text-lg font-extrabold text-violet-700 ring-2 ring-amber-500/50 dark:bg-[#2a1f52] dark:text-white dark:ring-amber-400/50">
-                {third ? initials(third.name) : "—"}
+              <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-full bg-violet-100 text-lg font-extrabold text-violet-700 ring-2 ring-amber-500/50 dark:bg-[#2a1f52] dark:text-white dark:ring-amber-400/50">
+                {third?.avatarUrl ? <img src={third.avatarUrl} alt="" className="h-full w-full object-cover" /> : third ? initials(third.name) : "—"}
               </div>
               <span className="mt-2 text-[11px] font-bold text-slate-400 tabular-nums">#3</span>
               <p className="mt-0.5 max-w-full truncate text-xs font-bold text-slate-900 dark:text-white">
