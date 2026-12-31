@@ -466,27 +466,33 @@ function OpponentSeatView({
             })}
           </div>
         ) : (
-          <div className="pointer-events-none flex h-[32px] items-end justify-center overflow-hidden">
-            <div className="flex -translate-y-[18px] items-center justify-center">
-              {Array.from({ length: showMiniCount }).map((_, idx) => (
+          <div className="pointer-events-none flex items-end justify-center pt-1">
+            {Array.from({ length: showMiniCount }).map((_, idx, arr) => {
+              const offset = idx - (arr.length - 1) / 2;
+              return (
                 <div
                   key={idx}
                   style={{
                     marginLeft: idx === 0 ? 0 : `${overlap}px`,
+                    transform: `rotate(${offset * 4}deg) translateY(${Math.abs(offset) * 1.5}px)`,
                     zIndex: idx,
                   }}
                 >
-                  <UnoCard faceDown size="sm" className="!h-[56px] !w-[40px] !rounded-[9px]" />
+                  <UnoCard
+                    faceDown
+                    size="sm"
+                    className="!h-[50px] !w-[36px] !rounded-[8px] shadow-[0_6px_14px_rgba(0,0,0,0.6)]"
+                  />
                 </div>
-              ))}
-            </div>
+              );
+            })}
           </div>
         )}
 
         {/* Connect 4-style unified player card with full banner & avatar frame */}
         <div
           className={`relative z-20 flex min-w-0 items-center gap-2 overflow-hidden rounded-2xl border px-2.5 py-1 shadow-md transition-all duration-200 ${
-            showTeammateCards ? "mt-1" : "-mt-3.5"
+            showTeammateCards ? "mt-1" : "-mt-3"
           } ${player.bannerUrl ? "" : "bg-[#1a0909]/80 backdrop-blur-sm"} ${cardBorderClass}`}
         >
           <PlayerBannerBg

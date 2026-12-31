@@ -257,34 +257,6 @@ export function GameFlow({
                   onExitToSetup={exitToLobby}
                   onLeaveOnlineRoom={exitToLobby}
                 />
-                {/* Compact wooden versus badge with Telegram avatars */}
-                <div className="pointer-events-none fixed left-1/2 top-1.5 z-40 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[#c99c62]/40 bg-[#2b1a0e]/88 px-2 py-0.5 text-[#f6ead7] shadow-md backdrop-blur-md">
-                  <div className="flex items-center gap-1">
-                    <PlayerAvatar
-                      name={playerName}
-                      photoUrl={user?.photo_url}
-                      frameId={equippedFrameId}
-                      size="xs"
-                      className="!h-5 !w-5"
-                    />
-                    <span className="max-w-[54px] truncate text-[10px] font-extrabold">
-                      {playerName}
-                    </span>
-                  </div>
-                  <span className="text-[9px] font-black text-[#d7ab71]">VS</span>
-                  <div className="flex items-center gap-1">
-                    <span className="max-w-[48px] truncate text-[10px] font-extrabold text-[#f2cfa0]">
-                      {opponentName}
-                    </span>
-                    <PlayerAvatar
-                      name={opponentName}
-                      photoUrl={botPhotoUrl}
-                      isBot
-                      size="xs"
-                      className="!h-5 !w-5"
-                    />
-                  </div>
-                </div>
               </div>
             ))}
           {game.id === "chess" && (

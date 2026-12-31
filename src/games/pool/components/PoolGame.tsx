@@ -827,7 +827,7 @@ export function PoolGame({
             ? 'blue_flash'
             : 'red_sparks';
       return {
-        name: 'البوت',
+        name: localP2Name.trim() || 'Loki',
         group: p2Group,
         cueId: botCue,
         aimHidden: false,
@@ -1218,7 +1218,7 @@ export function PoolGame({
               `تم إدخال الكرة ${colored[colored.length - 1]} في الجيب! دور ${nextName}`
             );
           } else if (playMode === 'bot' && result.nextTurn === 1) {
-            setStatusMessage('دور البوت · انتظر لين يلعب !');
+            setStatusMessage(`دور ${localP2Name.trim() || 'Loki'} · انتظر لين يلعب !`);
           } else {
             setStatusMessage(
               result.nextTurn === 0 && playMode === 'bot'
@@ -1297,7 +1297,7 @@ export function PoolGame({
         const dragStart = performance.now();
         isDraggingCueBallRef.current = true;
         cue.pocketed = false;
-        setStatusMessage('البوت يسحب الكرة البيضاء للمكان المناسب...');
+        setStatusMessage(`${localP2Name.trim() || 'Loki'} يسحب الكرة البيضاء للمكان المناسب...`);
         requestRenderRef.current();
 
         const stepDrag = (now: number) => {
