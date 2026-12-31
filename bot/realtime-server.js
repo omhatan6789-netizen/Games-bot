@@ -18,6 +18,7 @@ const VALID_GAME_IDS = new Set([
   "memory",
   "find",
   "numberguess",
+  "uno",
 ]);
 
 const GAME_DEFAULT_MAX_PLAYERS = {
@@ -25,6 +26,7 @@ const GAME_DEFAULT_MAX_PLAYERS = {
   gravity: 4,
   dots: 4,
   memory: 4,
+  uno: 4,
 };
 
 const HEARTBEAT_INTERVAL_MS = 25000;
@@ -154,7 +156,17 @@ function buildStatePayload(room, yourSlot, role = "player", includeEvents = fals
   };
   if (includeEvents) {
     payload.events = room.events;
-    payload.chatHistory = room.chatHistory.slice(-40);
+    const viewerTeam =
+      role === "player" && room.players[yourSlot]
+        ? room.players[yourSlot].team ?? null
+        : null;
+    payload.chatHistory = room.chatHistory
+      .filter((m) => {
+        if (m.channel !== "team") return true;
+        if (role !== "player") return false;
+        return viewerTeam !== null && m.team !== null && m.team === viewerTeam;
+      })
+      .slice(-40);
   }
   return payload;
 }
@@ -305,8 +317,13 @@ async function handleJoin(ws, msg) {
       room.metaOpponentId = dbRoom.opponentId ? `tg:${dbRoom.opponentId}` : null;
       room.metaParticipants = Array.isArray(dbRoom.participants) ? dbRoom.participants : [];
     }
-    if (dbRoom.expiresAt && room.status === "waiting") {
-      room.expiresAt = Math.min(room.expiresAt, Number(dbRoom.expiresAt));
+    if (room.status === "waiting") {
+      if (dbRoom.expiresAt) {
+        room.expiresAt = Math.min(room.expiresAt, Number(dbRoom.expiresAt));
+      }
+      if (dbRoom.createdAt) {
+        room.expiresAt = Math.min(room.expiresAt, Number(dbRoom.createdAt) + ROOM_WAIT_TIMEOUT_MS);
+      }
     }
   }
 
@@ -361,8 +378,8 @@ async function handleJoin(ws, msg) {
     } else {
       for (let i = 0; i < room.maxPlayers; i += 1) {
         if (!room.players[i]) {
-          // Reserve slot 0 briefly for known creator if someone else enters first.
-          if (i === 0 && room.metaCreatorId && playerId !== room.metaCreatorId && room.maxPlayers > 1 && !room.players[1]) {
+          // Reserve slot 0 for known challenger so only the challenger sees the Start button.
+          if (i === 0 && room.metaCreatorId && playerId !== room.metaCreatorId) {
             continue;
           }
           slot = i;
@@ -432,7 +449,8 @@ async function handleJoin(ws, msg) {
   room.updatedAt = Date.now();
 
   const count = activePlayerCount(room);
-  if (room.status === "waiting" && count >= room.maxPlayers) {
+  // Only auto-start strict 2-player rooms. Multi-player rooms (>2) wait for the challenger (slot 0) to press Start.
+  if (room.status === "waiting" && room.maxPlayers === 2 && count >= 2) {
     room.status = "playing";
     room.turn = room.starterSlot;
     void markMatchRoomStatus(room.roomId, "playing");
@@ -469,6 +487,20 @@ function handleStartMatch(ws) {
   if (room.status !== "waiting") return;
   if (slot !== 0) return;
   if (activePlayerCount(room) < 2) return;
+
+  // Compact active players into contiguous seats so turn order & 2v2 teams line up cleanly.
+  const active = room.players.filter(Boolean);
+  if (room.gameId === "uno" && active.length === 4) {
+    room.mode = "2vs2";
+    active.forEach((p, idx) => {
+      p.team = idx % 2 === 0 ? 0 : 1;
+    });
+  } else if (room.gameId === "uno") {
+    room.mode = active.length === 2 ? "1vs1" : "ffa";
+    active.forEach((p, idx) => {
+      p.team = idx;
+    });
+  }
 
   room.status = "playing";
   room.turn = room.starterSlot;
@@ -569,6 +601,13 @@ function handleChat(ws, msg) {
   const text = sanitizeString(msg.text, 200);
   if (!text) return;
 
+  const isTeamChannel =
+    msg.channel === "team" &&
+    room.mode === "2vs2" &&
+    typeof player.team === "number";
+  const channel = isTeamChannel ? "team" : "all";
+  const teamVal = isTeamChannel ? player.team : null;
+
   // Mutual opt-in privacy enforcement: sender must allow everyone.
   if (player.chatPrivacy !== "everyone") {
     safeSend(ws, {
@@ -578,13 +617,19 @@ function handleChat(ws, msg) {
     return;
   }
 
-  const others = room.players.filter((p, idx) => p && idx !== slot);
+  const others = room.players.filter((p, idx) => {
+    if (!p || idx === slot) return false;
+    if (isTeamChannel) return p.team === player.team;
+    return true;
+  });
   const allowedRecipients = others.filter((p) => p.chatPrivacy === "everyone");
 
   if (others.length > 0 && allowedRecipients.length === 0) {
     safeSend(ws, {
       type: "chat:error",
-      error: "الطرف الآخر أغلق الدردشة من إعدادات حسابه.",
+      error: isTeamChannel
+        ? "شريكك أغلق الدردشة من إعدادات حسابه."
+        : "الطرف الآخر أغلق الدردشة من إعدادات حسابه.",
     });
     return;
   }
@@ -596,6 +641,8 @@ function handleChat(ws, msg) {
     fromName: player.name,
     fromAvatar: player.photoUrl,
     fromFrameId: player.frameId,
+    channel,
+    team: teamVal,
     text,
     ts: Date.now(),
   };

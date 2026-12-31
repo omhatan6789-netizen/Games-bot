@@ -22,6 +22,7 @@ const GAME_NAMES_AR = {
   memory: "تطابق البطاقات",
   find: "المتشابه",
   numberguess: "تخمين الرقم",
+  uno: "أونو",
 };
 
 const GAME_NAME_TO_ID = Object.fromEntries(
@@ -252,7 +253,7 @@ function getGameHelpText() {
     "`40 عملة`",
     "",
     "• يمكنك استخدام اسم اللعبة أو معرفها:",
-    "`بلياردو` / `شطرنج` / `سهام` / `الفيش` / `كرة الثلج` / `تسلق الجاذبية` / `أربعة على التوالي` / `نقاط ومربعات` / `خمن الكلمة` / `ترتيب الأرقام` / `تطابق البطاقات` / `المتشابه` / `تخمين الرقم`",
+    "`بلياردو` / `شطرنج` / `سهام` / `الفيش` / `كرة الثلج` / `تسلق الجاذبية` / `أربعة على التوالي` / `نقاط ومربعات` / `خمن الكلمة` / `ترتيب الأرقام` / `تطابق البطاقات` / `المتشابه` / `تخمين الرقم` / `أونو`",
     "",
     "أو اكتب `فوز` قبل اسم اللعبة ليُحتسب الفوز فقط:",
     "`.مهمة فوز شطرنج 2`",
@@ -469,7 +470,7 @@ export async function handleTasksBotMessage(ctx) {
         return true;
       }
       const targetLabel = recipient.username ? `${recipient.name} (@${recipient.username})` : recipient.name;
-      if (isVipUser(recipient.userId)) {
+      if (await isVipUser(recipient.userId)) {
         await ctx.reply(
           `ℹ️ الحساب ${targetLabel}\nID: ${recipient.userId}\nهو حساب VIP بالفعل ولديه عملات لا نهائية.`,
           { reply_markup: buildMenuKeyboard(true) }

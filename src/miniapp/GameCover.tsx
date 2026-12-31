@@ -418,6 +418,19 @@ export function GameCover({ gameId }: GameCoverProps) {
     );
   }
 
+  // Uploaded UNO cover artwork
+  if (gameId === "uno") {
+    return (
+      <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-2xl bg-[#0e1522]">
+        <img
+          src="/assets/aistudio/B9C9D780-49D4-4F43-8BF1-ECD0ED8CFE95_0bb9f622.jpeg"
+          alt="أونو"
+          className="h-full w-full object-cover object-center"
+        />
+      </div>
+    );
+  }
+
   // Wooden Number Guess snapshot
   return (
     <div className="loki-wood-bg flex aspect-[16/10] w-full items-center justify-center rounded-2xl">

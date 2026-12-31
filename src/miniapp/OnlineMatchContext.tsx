@@ -49,6 +49,8 @@ export interface OnlineChatMessage {
   fromName: string;
   fromAvatar: string | null;
   fromFrameId: string | null;
+  channel?: "all" | "team";
+  team?: number | null;
   text: string;
   ts: number;
 }
@@ -86,7 +88,7 @@ export interface OnlineMatchContextValue {
   chatPrivacy: ChatPrivacy;
   chatMessages: OnlineChatMessage[];
   chatError: string | null;
-  sendChat: (text: string) => void;
+  sendChat: (text: string, channel?: "all" | "team") => void;
   clearChatError: () => void;
   startMatch: () => void;
   sendMove: (
@@ -518,7 +520,7 @@ export function OnlineMatchProvider({
   );
 
   const sendChat = useCallback(
-    (text: string) => {
+    (text: string, channel: "all" | "team" = "all") => {
       if (isSpectator) {
         setChatError("المشاهدون لا يمكنهم إرسال رسائل.");
         return;
@@ -526,9 +528,13 @@ export function OnlineMatchProvider({
       const clean = text.trim();
       if (!clean) return;
       setChatError(null);
-      rawSend({ type: "chat:send", text: clean.slice(0, 200) });
+      rawSend({
+        type: "chat:send",
+        text: clean.slice(0, 200),
+        channel: channel === "team" && mode === "2vs2" ? "team" : "all",
+      });
     },
-    [rawSend, isSpectator]
+    [rawSend, isSpectator, mode]
   );
 
   const clearChatError = useCallback(() => setChatError(null), []);

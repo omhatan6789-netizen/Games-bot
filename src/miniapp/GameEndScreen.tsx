@@ -128,13 +128,13 @@ export function GameEndScreen({
         src={winnerAvatar}
         alt=""
         referrerPolicy="no-referrer"
-        className="h-full w-full object-cover object-center opacity-65"
+        className="h-full w-full object-cover object-center opacity-32"
       />
       <div
         className="absolute inset-0"
         style={{
           background:
-            "linear-gradient(180deg, rgba(20,12,7,0.44) 0%, rgba(20,12,7,0.28) 45%, rgba(16,9,5,0.72) 100%)",
+            "linear-gradient(180deg, rgba(18,10,6,0.42) 0%, rgba(18,10,6,0.34) 45%, rgba(14,8,5,0.78) 100%)",
         }}
       />
     </div>
@@ -146,19 +146,19 @@ export function GameEndScreen({
         {winnerAvatar && (
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed inset-0 z-[39] overflow-hidden"
+            className="pointer-events-none fixed inset-0 z-[1] overflow-hidden"
           >
             <img
               src={winnerAvatar}
               alt=""
               referrerPolicy="no-referrer"
-              className="h-full w-full object-cover object-center opacity-65"
+              className="h-full w-full object-cover object-center opacity-38"
             />
             <div
               className="absolute inset-0"
               style={{
                 background:
-                  "linear-gradient(180deg, rgba(20,12,7,0.44) 0%, rgba(20,12,7,0.28) 45%, rgba(16,9,5,0.72) 100%)",
+                  "linear-gradient(180deg, rgba(18,10,6,0.36) 0%, rgba(18,10,6,0.28) 44%, rgba(14,8,5,0.76) 100%)",
               }}
             />
           </div>
@@ -166,14 +166,18 @@ export function GameEndScreen({
         <div
           className="animate-screen-in fixed inset-x-0 bottom-0 top-[46%] z-40 flex flex-col items-center justify-between overflow-hidden px-4 pb-6 pt-3 text-center"
           dir="rtl"
+          style={{
+            background:
+              "linear-gradient(180deg, rgba(16,9,5,0) 0%, rgba(16,9,5,0.46) 28%, rgba(14,8,4,0.78) 100%)",
+          }}
         >
           <div className="relative z-10 space-y-1">
-          <h2 className="text-[42px] font-black leading-none text-[#f6e8d4] drop-shadow-[0_2px_10px_rgba(0,0,0,0.6)]">
+          <h2 className="text-[42px] font-black leading-none text-[#f6e8d4] drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)]">
             {headline}
           </h2>
-          <p className="text-[15px] font-bold text-[#efe0ca] drop-shadow-[0_1px_6px_rgba(0,0,0,0.6)]">{reason}</p>
+          <p className="text-[15px] font-bold text-[#efe0ca] drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)]">{reason}</p>
           {scoreText && (
-            <p className="text-sm font-black tracking-wide text-[#f0ca82] tabular-nums drop-shadow-[0_1px_4px_rgba(0,0,0,0.6)]">
+            <p className="text-sm font-black tracking-wide text-[#f0ca82] tabular-nums drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]">
               {scoreText}
             </p>
           )}
@@ -187,36 +191,40 @@ export function GameEndScreen({
           dir="ltr"
         >
           <div className="flex flex-col items-center gap-2">
-            <PlayerAvatar
-              name={botName}
-              photoUrl={effectiveBotAvatar}
-              frameId={effectiveBotFrameId}
-              isBot={!online.isOnline}
-              size="lg"
-              className={
-                outcome === "loss"
-                  ? "ring-2 ring-[#d7ab71] shadow-[0_0_22px_rgba(215,171,113,0.38)]"
-                  : "ring-1 ring-[#69482f]"
-              }
-            />
-            <span className="max-w-[116px] truncate text-sm font-extrabold text-[#f2e2cb] drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]">
+            <div className="rounded-full bg-[#1a0f08]/65 p-1 shadow-[0_8px_24px_rgba(0,0,0,0.5)] backdrop-blur-xs">
+              <PlayerAvatar
+                name={botName}
+                photoUrl={effectiveBotAvatar}
+                frameId={effectiveBotFrameId}
+                isBot={!online.isOnline}
+                size="lg"
+                className={
+                  outcome === "loss"
+                    ? "ring-2 ring-[#d7ab71] shadow-[0_0_22px_rgba(215,171,113,0.45)]"
+                    : "ring-1 ring-[#69482f]"
+                }
+              />
+            </div>
+            <span className="max-w-[116px] truncate rounded-full bg-[#1a0f08]/60 px-2.5 py-0.5 text-sm font-extrabold text-[#f2e2cb] drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)]">
               {botName}
             </span>
           </div>
 
           <div className="flex flex-col items-center gap-2">
-            <PlayerAvatar
-              name={playerName || "انت"}
-              photoUrl={playerAvatar}
-              frameId={playerFrameId}
-              size="lg"
-              className={
-                outcome === "win"
-                  ? "ring-2 ring-[#d7ab71] shadow-[0_0_22px_rgba(215,171,113,0.38)]"
-                  : "ring-1 ring-[#69482f]"
-              }
-            />
-            <span className="max-w-[116px] truncate text-sm font-extrabold text-[#f2e2cb] drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]">
+            <div className="rounded-full bg-[#1a0f08]/65 p-1 shadow-[0_8px_24px_rgba(0,0,0,0.5)] backdrop-blur-xs">
+              <PlayerAvatar
+                name={playerName || "انت"}
+                photoUrl={playerAvatar}
+                frameId={playerFrameId}
+                size="lg"
+                className={
+                  outcome === "win"
+                    ? "ring-2 ring-[#d7ab71] shadow-[0_0_22px_rgba(215,171,113,0.45)]"
+                    : "ring-1 ring-[#69482f]"
+                }
+              />
+            </div>
+            <span className="max-w-[116px] truncate rounded-full bg-[#1a0f08]/60 px-2.5 py-0.5 text-sm font-extrabold text-[#f2e2cb] drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)]">
               {playerName || "انت"}
             </span>
           </div>

@@ -20,6 +20,7 @@ import { NumberSortGame } from "../games/numbersort/NumberSortGame";
 import { PoolGame } from "../games/pool/components/PoolGame";
 import type { BotDifficulty } from "../games/pool/game/poolPhysics";
 import { SnowballGameWrapper } from "../games/snowball/SnowballGameWrapper";
+import { UnoGame } from "../games/uno/UnoGame";
 import { WordGuessGame } from "../games/wordguess/WordGuessGame";
 import { GameCover } from "./GameCover";
 import { GameRewardContext, type SurrenderStage } from "./GameRewardContext";
@@ -325,6 +326,9 @@ export function GameFlow({
           )}
           {game.id === "numberguess" && (
             <NumberGuessGame difficulty={difficulty} {...resolvedCommonProps} />
+          )}
+          {game.id === "uno" && (
+            <UnoGame difficulty={difficulty} {...resolvedCommonProps} />
           )}
         </div>
       );

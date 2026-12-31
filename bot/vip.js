@@ -324,7 +324,7 @@ export async function removeVipUser(targetQuery, botToken = process.env.BOT_TOKE
   }
 
   const del = await pool.query(
-    `DELETE FROM miniapp_vip_users WHERE user_id = $1 RETURNING user_id`,
+    `DELETE FROM miniapp_vip_users WHERE user_id = $1::bigint RETURNING user_id`,
     [targetId]
   );
   await refreshVipCache();

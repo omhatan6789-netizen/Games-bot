@@ -48,9 +48,17 @@ export function OnlineMatchShell({
   const online = useOnlineMatch();
   const [now, setNow] = useState(() => Date.now());
   const [chatOpen, setChatOpen] = useState(false);
+  const [chatChannel, setChatChannel] = useState<"all" | "team">("all");
   const [chatDraft, setChatDraft] = useState("");
-  const [seenCount, setSeenCount] = useState(0);
+  const [seenAllCount, setSeenAllCount] = useState(0);
+  const [seenTeamCount, setSeenTeamCount] = useState(0);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const isTeamMode = online.mode === "2vs2" && !online.isSpectator;
+  const activeChannel: "all" | "team" = isTeamMode ? chatChannel : "all";
+  const allMsgs = online.chatMessages.filter((m) => m.channel !== "team");
+  const teamMsgs = online.chatMessages.filter((m) => m.channel === "team");
+  const visibleChatMessages = activeChannel === "team" ? teamMsgs : allMsgs;
 
   useEffect(() => {
     if (online.status !== "waiting" || !online.expiresAt) return;
@@ -59,16 +67,25 @@ export function OnlineMatchShell({
   }, [online.status, online.expiresAt]);
 
   useEffect(() => {
-    if (chatOpen) {
-      setSeenCount(online.chatMessages.length);
-      chatScrollRef.current?.scrollTo({
-        top: chatScrollRef.current.scrollHeight,
-        behavior: "smooth",
-      });
+    if (!chatOpen) return;
+    if (activeChannel === "team") {
+      setSeenTeamCount(teamMsgs.length);
+    } else {
+      setSeenAllCount(allMsgs.length);
     }
-  }, [chatOpen, online.chatMessages.length]);
+    chatScrollRef.current?.scrollTo({
+      top: chatScrollRef.current.scrollHeight,
+      behavior: "smooth",
+    });
+  }, [chatOpen, activeChannel, allMsgs.length, teamMsgs.length]);
 
-  const unread = chatOpen ? 0 : Math.max(0, online.chatMessages.length - seenCount);
+  const unreadAll =
+    chatOpen && activeChannel === "all" ? 0 : Math.max(0, allMsgs.length - seenAllCount);
+  const unreadTeam =
+    !isTeamMode || (chatOpen && activeChannel === "team")
+      ? 0
+      : Math.max(0, teamMsgs.length - seenTeamCount);
+  const unread = chatOpen ? 0 : unreadAll + unreadTeam;
 
   const opponentName = online.opponent?.name || fallbackOpponentName;
   const opponentAvatar = online.opponent?.photoUrl || null;
@@ -219,7 +236,11 @@ export function OnlineMatchShell({
               {online.status === "connecting"
                 ? "جاري الاتصال بخادم المباريات..."
                 : isMulti
-                  ? `اللاعبون الحاليون: ${joinedPlayers.length}/${online.maxPlayers}`
+                  ? joinedPlayers.length >= 2 && online.myIndex !== 0
+                    ? `بانتظار صاحب التحدي يضغط «ابدأ» (${joinedPlayers.length}/${online.maxPlayers})`
+                    : online.canStartMatch
+                      ? `جاهز للبدء (${joinedPlayers.length}/${online.maxPlayers}) — اضغط «ابدأ»`
+                      : `اللاعبون الحاليون: ${joinedPlayers.length}/${online.maxPlayers}`
                   : "بانتظار دخول صديقك لبدء المباراة فوراً..."}
             </span>
           </div>
@@ -233,7 +254,7 @@ export function OnlineMatchShell({
               className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-amber-300 via-amber-400 to-yellow-300 text-sm font-black text-amber-950 shadow-lg transition active:scale-95"
             >
               <Play className="h-4 w-4 fill-current" />
-              <span>ابدأ المباراة الآن ({joinedPlayers.length} لاعبين)</span>
+              <span>ابدأ ({joinedPlayers.length} لاعبين)</span>
             </button>
           )}
           <button
@@ -248,7 +269,12 @@ export function OnlineMatchShell({
     );
   }
 
-  const others = online.players.filter((p, idx) => p !== null && idx !== online.myIndex);
+  const myTeam = online.me?.team ?? null;
+  const others = online.players.filter((p, idx) => {
+    if (!p || idx === online.myIndex) return false;
+    if (activeChannel === "team") return myTeam !== null && p.team === myTeam;
+    return true;
+  });
   const myChatEnabled = online.chatPrivacy === "everyone";
   const allOthersBlocked =
     others.length > 0 && others.every((p) => p?.chatPrivacy === "none");
@@ -257,13 +283,15 @@ export function OnlineMatchShell({
     : !myChatEnabled
       ? "فعّل الدردشة على «الجميع» من إعدادات حسابك لتتمكن من الإرسال."
       : allOthersBlocked
-        ? "اللاعبون الآخرون أغلقوا الدردشة من إعدادات حساباتهم."
+        ? activeChannel === "team"
+          ? "شريكك أغلق الدردشة من إعدادات حسابه."
+          : "اللاعبون الآخرون أغلقوا الدردشة من إعدادات حساباتهم."
         : null;
 
   const handleSendChat = () => {
     const clean = chatDraft.trim();
     if (!clean || chatLockedReason) return;
-    online.sendChat(clean);
+    online.sendChat(clean, activeChannel);
     setChatDraft("");
   };
 
@@ -348,7 +376,11 @@ export function OnlineMatchShell({
       >
         {chatOpen ? <X className="h-5 w-5" /> : <MessageCircle className="h-5 w-5" />}
         {unread > 0 && (
-          <span className="absolute -end-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-black text-white shadow">
+          <span
+            className={`absolute -end-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[10px] font-black text-white shadow ${
+              unreadTeam > 0 ? "bg-emerald-500" : "bg-rose-500"
+            }`}
+          >
             {unread > 9 ? "9+" : unread}
           </span>
         )}
@@ -361,7 +393,9 @@ export function OnlineMatchShell({
           className="fixed bottom-16 start-3 z-[78] flex w-[min(320px,calc(100vw-24px))] flex-col overflow-hidden rounded-3xl border border-[#d7ab71]/45 bg-[#1b1109]/95 text-[#f7ebda] shadow-2xl backdrop-blur-md"
         >
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5">
-            <span className="text-xs font-black text-[#ffe3a3]">دردشة المباراة</span>
+            <span className="text-xs font-black text-[#ffe3a3]">
+              {activeChannel === "team" ? "دردشة التيم (سرية)" : "دردشة المباراة"}
+            </span>
             <button
               type="button"
               onClick={() => setChatOpen(false)}
@@ -371,17 +405,65 @@ export function OnlineMatchShell({
             </button>
           </div>
 
+          {/* All / Team channel switcher in 2vs2 matches */}
+          {isTeamMode && (
+            <div className="grid grid-cols-2 gap-1.5 border-b border-white/10 bg-black/25 p-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setChatChannel("all");
+                  online.clearChatError();
+                }}
+                className={`relative flex cursor-pointer items-center justify-center gap-1 rounded-2xl py-1.5 text-[11px] font-black transition ${
+                  activeChannel === "all"
+                    ? "bg-amber-400 text-amber-950 shadow"
+                    : "bg-white/8 text-[#e5cfa8] hover:bg-white/15"
+                }`}
+              >
+                <span>الكل</span>
+                {unreadAll > 0 && (
+                  <span className="rounded-full bg-rose-500 px-1.5 text-[9px] font-black text-white">
+                    {unreadAll}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setChatChannel("team");
+                  online.clearChatError();
+                }}
+                className={`relative flex cursor-pointer items-center justify-center gap-1 rounded-2xl py-1.5 text-[11px] font-black transition ${
+                  activeChannel === "team"
+                    ? "bg-emerald-400 text-emerald-950 shadow"
+                    : "bg-white/8 text-emerald-200/85 hover:bg-white/15"
+                }`}
+              >
+                <span>التيم فقط</span>
+                {unreadTeam > 0 && (
+                  <span className="rounded-full bg-emerald-500 px-1.5 text-[9px] font-black text-white">
+                    {unreadTeam}
+                  </span>
+                )}
+              </button>
+            </div>
+          )}
+
           <div
             ref={chatScrollRef}
             className="max-h-52 min-h-[120px] space-y-2 overflow-y-auto px-3 py-2.5"
           >
-            {online.chatMessages.length === 0 ? (
+            {visibleChatMessages.length === 0 ? (
               <p className="py-6 text-center text-[11px] font-semibold text-[#c9ab80]/75">
-                {chatLockedReason || "ابدأ المحادثة مع اللاعبين..."}
+                {chatLockedReason ||
+                  (activeChannel === "team"
+                    ? "رسائل هذا القسم لا يراها إلا شريكك في الفريق فقط"
+                    : "ابدأ المحادثة مع اللاعبين...")}
               </p>
             ) : (
-              online.chatMessages.map((m) => {
+              visibleChatMessages.map((m) => {
                 const isMine = m.fromSlot === online.myIndex && !online.isSpectator;
+                const isTeamMsg = m.channel === "team";
                 return (
                   <div
                     key={m.id}
@@ -399,14 +481,29 @@ export function OnlineMatchShell({
                     <div
                       className={`max-w-[78%] rounded-2xl px-3 py-1.5 text-xs ${
                         isMine
-                          ? "bg-amber-400/90 font-bold text-amber-950"
-                          : "bg-white/12 text-[#f7ebda]"
+                          ? isTeamMsg
+                            ? "bg-emerald-400/95 font-bold text-emerald-950"
+                            : "bg-amber-400/90 font-bold text-amber-950"
+                          : isTeamMsg
+                            ? "border border-emerald-400/40 bg-emerald-950/75 text-emerald-100"
+                            : "bg-white/12 text-[#f7ebda]"
                       }`}
                     >
                       {!isMine && (
-                        <p className="mb-0.5 text-[10px] font-extrabold text-[#f2cfa0]">
-                          {m.fromName}
-                        </p>
+                        <div className="mb-0.5 flex items-center gap-1">
+                          <p
+                            className={`text-[10px] font-extrabold ${
+                              isTeamMsg ? "text-emerald-300" : "text-[#f2cfa0]"
+                            }`}
+                          >
+                            {m.fromName}
+                          </p>
+                          {isTeamMsg && (
+                            <span className="rounded bg-emerald-400/20 px-1 text-[8px] font-black text-emerald-200">
+                              تيم
+                            </span>
+                          )}
+                        </div>
                       )}
                       <p className="break-words leading-snug">{m.text}</p>
                     </div>
@@ -436,14 +533,28 @@ export function OnlineMatchShell({
                 onChange={(e) => setChatDraft(e.target.value)}
                 disabled={Boolean(chatLockedReason)}
                 maxLength={200}
-                placeholder={chatLockedReason ? "الدردشة مغلقة" : "اكتب رسالة..."}
-                className="h-9 flex-1 rounded-full border border-white/15 bg-black/35 px-3 text-xs text-white placeholder:text-white/45 focus:border-amber-300/60 focus:outline-none disabled:opacity-50"
+                placeholder={
+                  chatLockedReason
+                    ? "الدردشة مغلقة"
+                    : activeChannel === "team"
+                      ? "رسالة سرية للتيم..."
+                      : "اكتب رسالة للجميع..."
+                }
+                className={`h-9 flex-1 rounded-full border bg-black/35 px-3 text-xs text-white placeholder:text-white/45 focus:outline-none disabled:opacity-50 ${
+                  activeChannel === "team"
+                    ? "border-emerald-400/40 focus:border-emerald-300"
+                    : "border-white/15 focus:border-amber-300/60"
+                }`}
               />
               <button
                 type="submit"
                 disabled={Boolean(chatLockedReason) || !chatDraft.trim()}
                 aria-label="إرسال"
-                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-amber-400 text-amber-950 transition hover:bg-amber-300 disabled:opacity-40"
+                className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition disabled:opacity-40 ${
+                  activeChannel === "team"
+                    ? "bg-emerald-400 text-emerald-950 hover:bg-emerald-300"
+                    : "bg-amber-400 text-amber-950 hover:bg-amber-300"
+                }`}
               >
                 <Send className="h-4 w-4" />
               </button>

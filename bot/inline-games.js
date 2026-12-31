@@ -19,6 +19,7 @@ export const MINIAPP_INLINE_GAMES = [
   { id: "memory", title: "تطابق البطاقات", maxPlayers: 4, mode: "ffa", queryTerms: ["تطابق", "بطاقات", "ذاكرة", "memory"] },
   { id: "find", title: "المتشابه", maxPlayers: 2, mode: "1vs1", queryTerms: ["المتشابه", "متشابه", "find", "spot"] },
   { id: "numberguess", title: "خمن الرقم", maxPlayers: 2, mode: "1vs1", queryTerms: ["خمن الرقم", "رقم", "number"] },
+  { id: "uno", title: "أونو", maxPlayers: 4, mode: "ffa", queryTerms: ["اونو", "أونو", "uno", "ورق", "كروت"] },
 ];
 
 const GAME_BY_ID = new Map(MINIAPP_INLINE_GAMES.map((g) => [g.id, g]));
@@ -61,7 +62,7 @@ function filterMiniAppGames(rawQuery) {
 }
 
 function isRoomExpired(room, now = Date.now()) {
-  if (!room || room.status !== "waiting") return false;
+  if (!room || (room.status !== "waiting" && room.status !== "matched")) return false;
   const expiresAt = Number(room.expiresAt || 0);
   if (expiresAt > 0 && now >= expiresAt) return true;
   const createdAt = Number(room.createdAt || 0);
@@ -170,7 +171,7 @@ async function saveMatchRoom(room) {
            mode = COALESCE(EXCLUDED.mode, miniapp_matches.mode),
            max_players = GREATEST(miniapp_matches.max_players, EXCLUDED.max_players),
            participants = EXCLUDED.participants,
-           expires_at = COALESCE(EXCLUDED.expires_at, miniapp_matches.expires_at),
+           expires_at = COALESCE(miniapp_matches.expires_at, EXCLUDED.expires_at),
            updated_at = NOW()`,
       [
         room.roomId,
@@ -232,7 +233,7 @@ async function loadMatchRoom(roomId) {
 async function editInlineMessageExpired(bot, room) {
   if (!bot?.api || !room?.inlineMessageId) return;
   const gameTitle = GAME_BY_ID.get(room.gameId)?.title || "المباراة";
-  const text = `⌛ انتهت مهلة تحدي ${gameTitle}\n\nلم ينضم أي لاعب خلال 5 دقائق، لذا تم إغلاق الغرفة تلقائياً.`;
+  const text = `⌛ انتهت مهلة تحدي ${gameTitle}\n\nمرت 5 دقائق دون بدء المباراة، لذا تم إغلاق الغرفة تلقائياً.`;
   try {
     await bot.api.editMessageCaptionInline(room.inlineMessageId, {
       caption: text,
@@ -263,7 +264,7 @@ export function startInlineMatchExpiryWatcher(bot) {
         const res = await pool.query(
           `UPDATE miniapp_matches
            SET status = 'expired', updated_at = NOW()
-           WHERE status = 'waiting'
+           WHERE status IN ('waiting', 'matched')
              AND (
                (expires_at IS NOT NULL AND expires_at <= NOW())
                OR (expires_at IS NULL AND created_at <= NOW() - INTERVAL '5 minutes')
@@ -292,7 +293,7 @@ export function startInlineMatchExpiryWatcher(bot) {
       matchRooms.set(room.roomId, room);
       await editInlineMessageExpired(bot, room);
     }
-  }, 15000);
+  }, 10000);
   expiryTimer.unref?.();
 }
 
@@ -638,8 +639,12 @@ export async function handleMiniAppMatchCallback(ctx) {
       await ctx.answerCallbackQuery({
         text: `انضممت بنجاح (${participants.length}/${maxPlayers})!`,
       });
+      const readyHint =
+        participants.length >= 2
+          ? "يمكن لآخرين الانضمام، ويمكن لصاحب التحدي الضغط على «ابدأ» داخل الغرفة."
+          : "انتظر انضمام لاعب آخر على الأقل للبدء.";
       await editCardText(
-        `🎮 غرفة ${game.title}${modeLabel}\n\nاللاعبون:\n${namesList}\n\nيمكن لآخرين الانضمام أو يمكنك البدء عند دخول لاعبين على الأقل.`,
+        `🎮 غرفة ${game.title}${modeLabel}\n\nاللاعبون:\n${namesList}\n\n${readyHint}`,
         buildAcceptedKeyboard(botUsername, game.id, roomId, room.mode, maxPlayers, true, room.creatorId)
       );
     }

@@ -129,24 +129,84 @@ function minimax(
   return [choice, best];
 }
 
+function scoreColumns(b: number[][], depth: number): Array<{ col: number; score: number }> {
+  const valid = legalCols(b);
+  const results: Array<{ col: number; score: number }> = [];
+  for (const col of valid) {
+    const copy = b.map((row) => row.slice());
+    dropPiece(copy, col, 2);
+    const score =
+      depth <= 1
+        ? findWin(copy, 2)
+          ? 1e7
+          : evaluateBoard(copy)
+        : minimax(copy, depth - 1, -Infinity, Infinity, false)[1];
+    results.push({ col, score });
+  }
+  results.sort((a, b2) => b2.score - a.score);
+  return results;
+}
+
 function pickBotCol(b: number[][], difficulty: Difficulty): number | null {
   const valid = legalCols(b);
   if (!valid.length) return null;
-  for (const piece of [2, 1]) {
-    for (const col of valid) {
-      const copy = b.map((row) => row.slice());
-      dropPiece(copy, col, piece);
-      if (findWin(copy, piece)) return col;
-    }
+
+  // Always take an immediate winning move if available.
+  for (const col of valid) {
+    const copy = b.map((row) => row.slice());
+    dropPiece(copy, col, 2);
+    if (findWin(copy, 2)) return col;
   }
+
+  // Check opponent immediate winning threats.
+  const urgentBlock = valid.find((col) => {
+    const copy = b.map((row) => row.slice());
+    dropPiece(copy, col, 1);
+    return Boolean(findWin(copy, 1));
+  });
+
   if (difficulty === "سهل") {
-    return valid[Math.floor(Math.random() * valid.length)];
+    // Blocks obvious threats most of the time so it isn't a free win, yet still leaves openings.
+    if (urgentBlock !== undefined && Math.random() < 0.65) {
+      return urgentBlock;
+    }
+    const ranked = scoreColumns(b, 1);
+    const pool = ranked.slice(0, Math.min(4, ranked.length));
+    // Bias softly toward decent moves instead of purely random edge drops.
+    const r = Math.random();
+    if (r < 0.38) return pool[0].col;
+    if (pool.length > 1 && r < 0.72) return pool[1].col;
+    return pool[Math.floor(Math.random() * pool.length)].col;
   }
+
+  if (urgentBlock !== undefined) return urgentBlock;
+
   if (difficulty === "متوسط") {
-    const top = valid.slice(0, Math.min(3, valid.length));
-    return top[Math.floor(Math.random() * top.length)];
+    // Looks 2 plies ahead — solid tactics, occasionally misses deeper forks.
+    const ranked = scoreColumns(b, 2);
+    if (ranked.length === 1) return ranked[0].col;
+    const safePool = ranked.filter((c) => c.score > -1e6);
+    const pool = safePool.length > 0 ? safePool : ranked;
+    const r = Math.random();
+    if (r < 0.62) return pool[0].col;
+    if (pool.length > 1 && r < 0.90) return pool[1].col;
+    return pool[Math.min(2, pool.length - 1)].col;
   }
-  return minimax(b, 4, -Infinity, Infinity, true)[0];
+
+  // صعب: Strong depth-5 search with a subtle imperfection (~14%) on non-lethal moves so it's tough but beatable.
+  const ranked = scoreColumns(b, 5);
+  if (ranked.length <= 1) return ranked[0]?.col ?? valid[0];
+  const best = ranked[0];
+  const second = ranked[1];
+  if (
+    best.score < 1e6 &&
+    second.score > -1e6 &&
+    best.score - second.score <= 95 &&
+    Math.random() < 0.14
+  ) {
+    return second.col;
+  }
+  return best.col;
 }
 
 /** Soft, muted wooden Connect 4 sound effects */

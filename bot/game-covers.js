@@ -14,6 +14,7 @@ const COVER_SPECS = {
   memory: { title: "تطابق البطاقات", sub: "MEMORY MATCH", bg1: "#33224e", bg2: "#160d24", accent: "#c084fc", icon: "🃏" },
   find: { title: "المتشابه", sub: "SPOT MATCH", bg1: "#472518", bg2: "#1e0f09", accent: "#fbbf24", icon: "⭐" },
   numberguess: { title: "خمن الرقم", sub: "NUMBER GUESS", bg1: "#2a2342", bg2: "#120e20", accent: "#a78bfa", icon: "❓" },
+  uno: { title: "أونو", sub: "UNO • 2-4 PLAYERS", bg1: "#18333b", bg2: "#0a1519", accent: "#facc15", icon: "🃏" },
 };
 
 const pngCache = new Map();
@@ -94,6 +95,16 @@ function renderMotif(gameId, accent) {
       <rect x="409" y="92" width="76" height="96" rx="14" fill="#ef4444" stroke="#fee2e2" stroke-width="3" />
       <circle cx="353" cy="140" r="22" fill="#facc15" />
       <circle cx="447" cy="140" r="22" fill="#facc15" />
+    `;
+  }
+  if (gameId === "uno") {
+    return `
+      <g transform="translate(400 140)">
+        <rect x="-112" y="-44" width="66" height="92" rx="12" fill="#f7c61b" transform="rotate(-14 -79 2)" stroke="#fff" stroke-opacity="0.35" stroke-width="3" />
+        <rect x="-56" y="-50" width="66" height="92" rx="12" fill="#43a047" transform="rotate(-5 -23 -4)" stroke="#fff" stroke-opacity="0.35" stroke-width="3" />
+        <rect x="0" y="-48" width="66" height="92" rx="12" fill="#1e6de6" transform="rotate(6 33 -2)" stroke="#fff" stroke-opacity="0.35" stroke-width="3" />
+        <rect x="52" y="-40" width="66" height="92" rx="12" fill="#e53935" transform="rotate(15 85 6)" stroke="#fff" stroke-opacity="0.35" stroke-width="3" />
+      </g>
     `;
   }
   return `

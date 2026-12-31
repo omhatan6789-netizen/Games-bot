@@ -559,16 +559,16 @@ export function PoolGame({
   }, [muted]);
 
   const scheduleEndModal = useCallback(() => {
-    if (endModalTimerRef.current) clearTimeout(endModalTimerRef.current);
-    endModalTimerRef.current = setTimeout(() => {
-      try {
-        if (canvasRef.current) {
-          setFinalSnapshotUrl(canvasRef.current.toDataURL('image/jpeg', 0.85));
-        }
-      } catch {}
-      setShowEndModal(true);
+    if (endModalTimerRef.current) {
+      clearTimeout(endModalTimerRef.current);
       endModalTimerRef.current = null;
-    }, 2000);
+    }
+    try {
+      if (canvasRef.current) {
+        setFinalSnapshotUrl(canvasRef.current.toDataURL('image/jpeg', 0.85));
+      }
+    } catch {}
+    setShowEndModal(true);
   }, []);
 
   const clearScheduledEndModal = useCallback(() => {

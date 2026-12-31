@@ -10,7 +10,6 @@ export const PERMANENT_VIP_ID = "8453977662";
 
 export const VIP_INFINITE_USER_IDS = new Set([
   PERMANENT_VIP_ID,
-  "5435187515",
 ]);
 
 export function setDynamicVipIds(ids) {
@@ -40,6 +39,7 @@ export const VALID_GAME_IDS = new Set([
   "memory",
   "find",
   "numberguess",
+  "uno",
 ]);
 
 export function isValidMiniGameId(gameId) {
