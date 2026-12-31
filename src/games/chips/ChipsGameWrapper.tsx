@@ -306,22 +306,81 @@ export function ChipsGameWrapper({
         return;
       }
       if (packet.type === "event") {
-        const { event } = packet;
-        if (event.fromSlot === online.mySlot) return;
+        const { event, isReplay } = packet;
+        const isMine = event.fromSlot === online.mySlot;
+        if (!isReplay && isMine) return;
+
         if (event.kind === "bombs_ready") {
           const data = event.payload as { bombs?: number[] } | null;
           if (Array.isArray(data?.bombs) && data.bombs.length === BOMB_COUNT) {
-            oppBombsRef.current = data.bombs;
-            setOpponentBombsReady(true);
+            if (isMine) {
+              const tray = createTrayWithBombs(data.bombs);
+              myLockedBombsRef.current = data.bombs;
+              playerTrayRef.current = tray;
+              setMyBombs(data.bombs);
+              setMyBombsLocked(true);
+              setPlayerTray(tray);
+            } else {
+              const tray = createTrayWithBombs(data.bombs);
+              oppBombsRef.current = data.bombs;
+              botTrayRef.current = tray;
+              setOpponentBombsReady(true);
+              setBotTray(tray);
+            }
             tryBeginOnlineCountdown();
           }
           return;
         }
         if (event.kind === "pick") {
           const data = event.payload as { index?: number } | null;
-          if (typeof data?.index === "number") {
+          if (typeof data?.index !== "number") return;
+          if (!isReplay) {
             applyOpponentPick(data.index);
+            return;
           }
+          // Replay: fast-forward silently for either player's pick
+          startedCountdownRef.current = true;
+          const idx = data.index;
+          if (isMine) {
+            const cell = botTrayRef.current[idx];
+            if (cell && cell.status === "CHIP") {
+              const nextTray = botTrayRef.current.map((c) =>
+                c.index === idx
+                  ? { ...c, status: (c.hasBomb ? "BOMB_CHARRED" : "SAFE_EATEN") as TrayCell["status"] }
+                  : c
+              );
+              botTrayRef.current = nextTray;
+              setBotTray(nextTray);
+              if (cell.hasBomb) {
+                const nextHp = Math.max(0, playerHeartsRef.current - 1);
+                playerHeartsRef.current = nextHp;
+                setPlayerHearts(nextHp);
+              }
+            }
+            setTurn("BOT");
+          } else {
+            const cell = playerTrayRef.current[idx];
+            if (cell && cell.status === "CHIP") {
+              const nextTray = playerTrayRef.current.map((c) =>
+                c.index === idx
+                  ? { ...c, status: (c.hasBomb ? "BOMB_CHARRED" : "SAFE_EATEN") as TrayCell["status"] }
+                  : c
+              );
+              playerTrayRef.current = nextTray;
+              setPlayerTray(nextTray);
+              if (cell.hasBomb) {
+                const nextHp = Math.max(0, botHeartsRef.current - 1);
+                botHeartsRef.current = nextHp;
+                setBotHearts(nextHp);
+              }
+            }
+            setTurn("PLAYER");
+          }
+          setPhase("PLAYING");
+          setTurnTimer(TURN_DURATION_SEC);
+          setStatusBanner(
+            isMine ? `بانتظار ${opponentName}...` : `دورك! اختر قطعة من صينية ${opponentName}`
+          );
         }
       }
     });

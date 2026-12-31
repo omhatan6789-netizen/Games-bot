@@ -448,6 +448,11 @@ export function MemoryMatchGame({
     [online.isSpectator, equippedCardId]
   );
 
+  useEffect(() => {
+    const img = new Image();
+    img.src = localCardBack.image;
+  }, [localCardBack.image]);
+
   const [muted, setMuted] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(MUTE_STORAGE_KEY) === "1";
@@ -1456,33 +1461,41 @@ export function MemoryMatchGame({
                   }`}
                 >
                   <div
-                    className={`relative h-full w-full rounded-[11px] transition-transform duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] [transform-style:preserve-3d] ${
+                    className={`relative h-full w-full rounded-[11px] transition-transform duration-[340ms] ease-[cubic-bezier(0.22,1,0.36,1)] [transform-style:preserve-3d] ${
                       flipped ? "[transform:rotateY(180deg)]" : ""
                     }`}
                   >
                     {/* Card Back (STRICT LOCAL ONLY) */}
-                    <div className="absolute inset-0 overflow-hidden rounded-[11px] border-[2px] border-[#160624] bg-[#260b36] shadow-[0_3px_0_rgba(0,0,0,0.48)] [backface-visibility:hidden]">
+                    <div
+                      className={`absolute inset-0 z-10 overflow-hidden rounded-[11px] border-[2px] border-[#160624] bg-[#260b36] shadow-[0_3px_0_rgba(0,0,0,0.48)] [backface-visibility:hidden] [-webkit-backface-visibility:hidden] ${
+                        flipped ? "pointer-events-none opacity-0" : "opacity-100"
+                      }`}
+                    >
                       <img
                         src={localCardBack.image}
                         alt=""
+                        loading="eager"
+                        decoding="sync"
                         draggable={false}
                         className="h-full w-full object-cover"
                       />
                       <div className="pointer-events-none absolute inset-[2.5px] rounded-[7px] border border-dashed border-white/25" />
                     </div>
 
-                    {/* Card Front (Crisp white face with custom SVG illustration) */}
-                    <div
-                      className={`absolute inset-0 flex items-center justify-center rounded-[11px] border-[2px] bg-white shadow-[0_3px_0_rgba(0,0,0,0.48)] transition-colors duration-200 [backface-visibility:hidden] [transform:rotateY(180deg)] ${
-                        showMatchGlow
-                          ? "border-[#22c55e] bg-[#f0fdf4] shadow-[0_0_18px_rgba(34,197,94,0.92)]"
-                          : showMismatchGlow
-                            ? "border-[#fb7185] bg-[#fff1f2] shadow-[0_0_18px_rgba(251,113,133,0.88)]"
-                            : "border-[#160624]"
-                      }`}
-                    >
-                      <MemoryCardIcon id={card.value} />
-                    </div>
+                    {/* Card Front — NEVER rendered or visible until actually flipped */}
+                    {flipped && (
+                      <div
+                        className={`absolute inset-0 z-20 flex items-center justify-center rounded-[11px] border-[2px] bg-white shadow-[0_3px_0_rgba(0,0,0,0.48)] transition-colors duration-200 [backface-visibility:hidden] [-webkit-backface-visibility:hidden] [transform:rotateY(180deg)] ${
+                          showMatchGlow
+                            ? "border-[#22c55e] bg-[#f0fdf4] shadow-[0_0_18px_rgba(34,197,94,0.92)]"
+                            : showMismatchGlow
+                              ? "border-[#fb7185] bg-[#fff1f2] shadow-[0_0_18px_rgba(251,113,133,0.88)]"
+                              : "border-[#160624]"
+                        }`}
+                      >
+                        <MemoryCardIcon id={card.value} />
+                      </div>
+                    )}
                   </div>
                 </button>
               </div>

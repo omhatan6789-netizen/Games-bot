@@ -170,7 +170,19 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
   const remoteAimRef = useRef<AimSyncPayload | null>(null);
   remoteAimRef.current = remoteAimSync || null;
 
+  const localSlotRef = useRef<PlayerSlot>(localSlot);
+  localSlotRef.current = localSlot;
+  const p1LabelRef = useRef<string>(p1Label);
+  p1LabelRef.current = p1Label;
+  const p2LabelRef = useRef<string>(p2Label);
+  p2LabelRef.current = p2Label;
+  const onGameOverRef = useRef(onGameOver);
+  onGameOverRef.current = onGameOver;
+  const onFinalSnapshotRef = useRef(onFinalSnapshot);
+  onFinalSnapshotRef.current = onFinalSnapshot;
+
   const lastShotSeqRef = useRef<number>(0);
+  const lastSyncedTurnCountRef = useRef<number>(onlineSnapshot?.turnCount ?? 1);
 
   const engineRef = useRef<{
     terrain: TerrainConfig;
@@ -268,10 +280,11 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
     };
   }
 
-  // Handle forfeit / room finish from server in online mode
+  // Handle forfeit / room finish / mid-game rejoin fast-forward from server in online mode
   useEffect(() => {
     if (mode !== 'online' || !onlineSnapshot || !engineRef.current) return;
     const state = engineRef.current;
+
     if (
       onlineSnapshot.status === 'finished' &&
       onlineSnapshot.winReason === 'forfeit' &&
@@ -283,10 +296,49 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
       state.phase = 'VICTORY_POSE';
       state.phaseTimer = 0.8;
       setPhaseUi('VICTORY_POSE');
-      if (onlineSnapshot.winner === localSlot) soundManager.playVictory();
+      if (onlineSnapshot.winner === localSlotRef.current) soundManager.playVictory();
       else soundManager.playDefeat();
+      return;
     }
-  }, [localSlot, mode, onlineSnapshot]);
+
+    // Fast-forward state when rejoining mid-match (or initial authoritative state arrives)
+    const shouldSyncState =
+      state.phase === 'AIM' &&
+      (onlineSnapshot.turnCount > lastSyncedTurnCountRef.current ||
+        onlineSnapshot.p1Hp !== state.p1.hp ||
+        onlineSnapshot.p2Hp !== state.p2.hp) &&
+      (!latestOnlineShot || latestOnlineShot.seq === lastShotSeqRef.current);
+
+    if (shouldSyncState) {
+      lastSyncedTurnCountRef.current = onlineSnapshot.turnCount;
+      state.terrain = onlineSnapshot.terrain;
+      state.p1.x = onlineSnapshot.p1X;
+      state.p2.x = onlineSnapshot.p2X;
+      state.p1.hp = onlineSnapshot.p1Hp;
+      state.p2.hp = onlineSnapshot.p2Hp;
+      state.p1.dead = onlineSnapshot.p1Hp <= 0;
+      state.p2.dead = onlineSnapshot.p2Hp <= 0;
+      state.turn = onlineSnapshot.turn;
+      setP1HpUi(onlineSnapshot.p1Hp);
+      setP2HpUi(onlineSnapshot.p2Hp);
+      setTurnUi(onlineSnapshot.turn);
+
+      const focusX = onlineSnapshot.turn === 'p1' ? state.p1.x : state.p2.x;
+      state.targetCameraX = focusX - state.viewWidth * 0.5;
+      state.cameraX = Math.max(
+        0,
+        Math.min(Math.max(0, WORLD_WIDTH - state.viewWidth), state.targetCameraX)
+      );
+
+      if (onlineSnapshot.status === 'finished' && onlineSnapshot.winner && !state.reportedGameOver) {
+        state.winner = onlineSnapshot.winner;
+        state.winReason = onlineSnapshot.winReason === 'forfeit' ? 'forfeit' : 'ko';
+        state.phase = 'VICTORY_POSE';
+        state.phaseTimer = 0.6;
+        setPhaseUi('VICTORY_POSE');
+      }
+    }
+  }, [latestOnlineShot, mode, onlineSnapshot]);
 
   // Handle authoritative shot broadcast from server in online mode
   useEffect(() => {
@@ -335,14 +387,24 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
 
     let rafId = 0;
     let lastTime = performance.now();
+    let renderFn: ((now: number, advance?: boolean) => void) | null = null;
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      const nextW = Math.max(1, Math.floor(rect.width * dpr));
+      const nextH = Math.max(1, Math.floor(rect.height * dpr));
+      const changed = canvas.width !== nextW || canvas.height !== nextH;
+      if (changed) {
+        canvas.width = nextW;
+        canvas.height = nextH;
+      }
       const aspect = rect.width / Math.max(1, rect.height);
       state.viewWidth = VIRTUAL_HEIGHT * aspect;
+      if (changed && renderFn) {
+        renderFn(performance.now(), false);
+      }
     };
 
     resize();
@@ -674,7 +736,7 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
             state.phase = 'VICTORY_POSE';
             state.phaseTimer = 1.45;
             setPhaseUi('VICTORY_POSE');
-            if (state.winner === localSlot) {
+            if (state.winner === localSlotRef.current) {
               soundManager.playVictory();
             } else {
               soundManager.playDefeat();
@@ -697,16 +759,16 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
         if (state.phaseTimer <= 0 && !state.reportedGameOver && state.winner) {
           state.reportedGameOver = true;
           try {
-            if (canvasRef.current && onFinalSnapshot) {
-              onFinalSnapshot(canvasRef.current.toDataURL('image/jpeg', 0.85));
+            if (canvasRef.current && onFinalSnapshotRef.current) {
+              onFinalSnapshotRef.current(canvasRef.current.toDataURL('image/jpeg', 0.85));
             }
           } catch {}
-          const winnerName = state.winner === 'p1' ? p1Label : p2Label;
-          onGameOver({
+          const winnerName = state.winner === 'p1' ? p1LabelRef.current : p2LabelRef.current;
+          onGameOverRef.current({
             mode,
             winnerSlot: mode === 'bot' ? (state.winner === 'p1' ? 'player' : 'bot') : state.winner,
             winnerName,
-            didLocalWin: state.winner === localSlot,
+            didLocalWin: state.winner === localSlotRef.current,
             difficulty: mode === 'bot' ? difficulty : undefined,
             winReason: state.winReason,
           });
@@ -748,12 +810,12 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
       let aimPull = 0;
       let aimAngleRad = 0.25;
       const isLocalTurnAim =
-        state.phase === 'AIM' && state.turn === slot && slot === localSlot && state.aim.active;
+        state.phase === 'AIM' && state.turn === slot && slot === localSlotRef.current && state.aim.active;
       const isRemoteOnlineAim =
         mode === 'online' &&
         state.phase === 'AIM' &&
         state.turn === slot &&
-        slot !== localSlot &&
+        slot !== localSlotRef.current &&
         remoteAimRef.current?.slot === slot &&
         remoteAimRef.current.active;
       const isBotThink = mode === 'bot' && slot === 'p2' && state.phase === 'BOT_THINK';
@@ -991,12 +1053,14 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
       ctx.restore();
     };
 
-    const render = (now: number) => {
+    const render = (now: number, advance = true) => {
       const dt = Math.min(0.033, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
       const nowSec = now / 1000;
 
-      update(dt);
+      if (advance) {
+        update(dt);
+      }
 
       const cw = canvas.width;
       const ch = canvas.height;
@@ -1158,11 +1222,11 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
       // 7. Dotted Trajectory Aim Preview
       if (
         state.phase === 'AIM' &&
-        state.turn === localSlot &&
+        state.turn === localSlotRef.current &&
         state.aim.active &&
         state.aim.forcePercent >= 12
       ) {
-        const myFighter = localSlot === 'p1' ? state.p1 : state.p2;
+        const myFighter = localSlotRef.current === 'p1' ? state.p1 : state.p2;
         const gy = getGroundY(state.terrain, myFighter.x);
         const sx = myFighter.x + myFighter.facing * 24;
         const sy = gy + SHOULDER_OFFSET_Y;
@@ -1235,10 +1299,10 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
       });
 
       // 11. Aiming Force / Angle Speech Card in World Space above active player
-      if (state.phase === 'AIM' && state.turn === localSlot && state.aim.active) {
-        const myFighter = localSlot === 'p1' ? state.p1 : state.p2;
+      if (state.phase === 'AIM' && state.turn === localSlotRef.current && state.aim.active) {
+        const myFighter = localSlotRef.current === 'p1' ? state.p1 : state.p2;
         const gy = getGroundY(state.terrain, myFighter.x);
-        const cardX = myFighter.x + (localSlot === 'p1' ? -18 : 18);
+        const cardX = myFighter.x + (localSlotRef.current === 'p1' ? -18 : 18);
         const cardY = gy - 168;
         const cardW = 126;
         const cardH = 60;
@@ -1334,16 +1398,20 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
       }
 
       ctx.restore();
-      rafId = requestAnimationFrame(render);
+      if (advance) {
+        rafId = requestAnimationFrame(render);
+      }
     };
 
+    renderFn = render;
+    render(performance.now(), false);
     rafId = requestAnimationFrame(render);
 
     return () => {
       cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [difficulty, localSlot, mode, onGameOver, p1Label, p2Label]);
+  }, [difficulty, mode]);
 
   const computeAimFromPointer = (clientX: number, clientY: number) => {
     const state = engineRef.current;

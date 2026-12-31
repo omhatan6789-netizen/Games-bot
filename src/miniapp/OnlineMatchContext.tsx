@@ -201,6 +201,8 @@ export function OnlineMatchProvider({
   const wsRef = useRef<WebSocket | null>(null);
   const queueRef = useRef<string[]>([]);
   const listenersRef = useRef<Set<(packet: OnlinePacket) => void>>(new Set());
+  const pendingReplayRef = useRef<OnlinePacket[]>([]);
+  const hasReceivedStateRef = useRef(false);
   const seenSeqRef = useRef<number>(0);
   const clientSeqRef = useRef<number>(0);
   const closedManuallyRef = useRef(false);
@@ -265,6 +267,8 @@ export function OnlineMatchProvider({
   useEffect(() => {
     closedManuallyRef.current = false;
     seenSeqRef.current = 0;
+    pendingReplayRef.current = [];
+    hasReceivedStateRef.current = false;
 
     const connect = () => {
       if (closedManuallyRef.current) return;
@@ -350,13 +354,25 @@ export function OnlineMatchProvider({
             setChatMessages(msg.chatHistory as OnlineChatMessage[]);
           }
 
+          const isInitialState = !hasReceivedStateRef.current;
+          hasReceivedStateRef.current = true;
+
           if (Array.isArray(msg.events)) {
             const events = msg.events as OnlineEventRecord[];
             for (const ev of events) {
               if (ev.seq > seenSeqRef.current) {
                 seenSeqRef.current = ev.seq;
-                if (nextRole === "spectator" || ev.fromSlot !== nextSlot) {
-                  emitPacket({ type: "event", event: ev, isReplay: true });
+                const shouldInclude =
+                  isInitialState ||
+                  nextRole === "spectator" ||
+                  ev.fromSlot !== nextSlot;
+                if (shouldInclude) {
+                  const pkt: OnlinePacket = { type: "event", event: ev, isReplay: true };
+                  if (listenersRef.current.size > 0) {
+                    emitPacket(pkt);
+                  } else {
+                    pendingReplayRef.current.push(pkt);
+                  }
                 }
               }
             }
@@ -410,6 +426,7 @@ export function OnlineMatchProvider({
 
         if (msg.type === "match:rematch_start") {
           seenSeqRef.current = 0;
+          pendingReplayRef.current = [];
           const nextTurn = typeof msg.turn === "number" ? msg.turn : 0;
           const nextSeed = typeof msg.seed === "number" ? msg.seed : 1337;
           const nextSlot = typeof msg.yourSlot === "number" ? msg.yourSlot : 0;
@@ -449,6 +466,22 @@ export function OnlineMatchProvider({
 
     connect();
 
+    const handleResume = () => {
+      if (closedManuallyRef.current) return;
+      if (document.visibilityState === "hidden") return;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        if (reconnectTimerRef.current !== null) {
+          window.clearTimeout(reconnectTimerRef.current);
+          reconnectTimerRef.current = null;
+        }
+        reconnectAttemptRef.current = 0;
+        connect();
+      }
+    };
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("online", handleResume);
+
     const pingId = window.setInterval(() => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: "match:ping" }));
@@ -457,12 +490,15 @@ export function OnlineMatchProvider({
 
     return () => {
       closedManuallyRef.current = true;
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("online", handleResume);
       window.clearInterval(pingId);
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
       }
       queueRef.current = [];
+      pendingReplayRef.current = [];
       if (wsRef.current) {
         try {
           wsRef.current.send(JSON.stringify({ type: "match:leave" }));
@@ -556,6 +592,14 @@ export function OnlineMatchProvider({
 
   const subscribe = useCallback((handler: (packet: OnlinePacket) => void) => {
     listenersRef.current.add(handler);
+    if (pendingReplayRef.current.length > 0) {
+      const queued = pendingReplayRef.current.splice(0, pendingReplayRef.current.length);
+      for (const pkt of queued) {
+        try {
+          handler(pkt);
+        } catch {}
+      }
+    }
     return () => {
       listenersRef.current.delete(handler);
     };

@@ -215,17 +215,18 @@ export function DartsGameWrapper({
         return;
       }
       if (packet.type === "event" && engine) {
-        const { event } = packet;
-        if (event.fromSlot === online.mySlot) return;
+        const { event, isReplay } = packet;
+        if (!isReplay && event.fromSlot === online.mySlot) return;
         if (event.kind === "darts_goal") {
           const data = event.payload as { startingScore?: StartingScore } | null;
           if (data?.startingScore) {
             setScoreGoal(data.startingScore);
-            setMatchKey((k) => k + 1);
+            if (!isReplay) setMatchKey((k) => k + 1);
           }
           return;
         }
         if (event.kind === "darts_lock_x") {
+          if (isReplay) return;
           const data = event.payload as { value?: number } | null;
           engine.applyOnlineState({
             type: "opponent_lock_x",
@@ -251,6 +252,17 @@ export function DartsGameWrapper({
             blue: data.blueScore,
             round: data.round,
           };
+          if (isReplay) {
+            engine.applyOnlineState({
+              type: "state_sync",
+              phase: "turn_intro",
+              activeSide: data.nextSide,
+              redScore: data.redScore,
+              blueScore: data.blueScore,
+              round: data.round,
+            });
+            return;
+          }
           engine.applyOnlineState({ type: "throw_resolved", ...data });
           if (!data.winnerSide) {
             if (onlineTurnTimerRef.current !== null) {

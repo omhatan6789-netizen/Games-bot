@@ -338,8 +338,13 @@ async function handleJoin(ws, msg) {
     return;
   }
 
-  // 1. Check if player already holds a slot (reconnection).
+  // 1. Check if player already holds a slot (reconnection / rejoin after reopening Telegram).
   let slot = room.players.findIndex((p) => p && p.id === playerId);
+  if (slot === -1 && numericTgId) {
+    slot = room.players.findIndex(
+      (p) => p && (p.tgId === numericTgId || p.id === `tg:${numericTgId}`)
+    );
+  }
   if (slot === -1 && numericTgId) {
     if (room.metaCreatorId === `tg:${numericTgId}` && room.players[0] && !room.players[0].connected) {
       slot = 0;
@@ -349,6 +354,11 @@ async function handleJoin(ws, msg) {
       !room.players[1].connected
     ) {
       slot = 1;
+    } else if (Array.isArray(room.metaParticipants)) {
+      const mpIdx = room.metaParticipants.findIndex((mp) => Number(mp?.id) === numericTgId);
+      if (mpIdx >= 0 && mpIdx < room.players.length && room.players[mpIdx] && !room.players[mpIdx].connected) {
+        slot = mpIdx;
+      }
     }
   }
 
@@ -431,6 +441,7 @@ async function handleJoin(ws, msg) {
   room.players[slot] = {
     slot,
     id: playerId,
+    tgId: numericTgId || existing?.tgId || null,
     name,
     photoUrl,
     bannerUrl,

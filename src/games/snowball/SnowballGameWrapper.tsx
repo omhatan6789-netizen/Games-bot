@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GameEndScreen } from "../../miniapp/GameEndScreen";
 import { useOnlineMatch } from "../../miniapp/OnlineMatchContext";
 import { createSeededRng } from "../../miniapp/seededRng";
@@ -138,32 +138,59 @@ export function SnowballGameWrapper({
 
   useEffect(() => {
     if (!isOnline) return;
-    setOnlineSnap((prev) => ({
-      ...prev,
-      roomId: online.roomId || prev.roomId,
-      yourSlot: mySlot,
-      status: online.status === "finished" ? "finished" : "playing",
-      winner:
-        online.winnerSlot === 0
-          ? "p1"
-          : online.winnerSlot === 1
-            ? "p2"
-            : prev.winner,
-      winReason: online.winReason === "forfeit" ? "forfeit" : prev.winReason,
-      players: {
-        p1: {
-          slot: "p1",
-          name: online.mySlot === 0 ? playerName : opponentName,
-          connected: (online.mySlot === 0 ? online.me : online.opponent)?.connected ?? true,
+    setOnlineSnap((prev) => {
+      const shouldResetTerrain =
+        prev.turnCount === 1 &&
+        prev.p1Hp === MAX_HP &&
+        prev.p2Hp === MAX_HP &&
+        online.seed > 0 &&
+        prev.terrain.leftPlateauY !== seededSetup.terrain.leftPlateauY;
+      return {
+        ...prev,
+        roomId: online.roomId || prev.roomId,
+        yourSlot: mySlot,
+        terrain: shouldResetTerrain ? seededSetup.terrain : prev.terrain,
+        p1X: shouldResetTerrain ? seededSetup.p1X : prev.p1X,
+        p2X: shouldResetTerrain ? seededSetup.p2X : prev.p2X,
+        turn: shouldResetTerrain ? (online.turn === 0 ? "p1" : "p2") : prev.turn,
+        status: online.status === "finished" ? "finished" : "playing",
+        winner:
+          online.winnerSlot === 0
+            ? "p1"
+            : online.winnerSlot === 1
+              ? "p2"
+              : prev.winner,
+        winReason: online.winReason === "forfeit" ? "forfeit" : prev.winReason,
+        players: {
+          p1: {
+            slot: "p1",
+            name: online.mySlot === 0 ? playerName : opponentName,
+            connected: (online.mySlot === 0 ? online.me : online.opponent)?.connected ?? true,
+          },
+          p2: {
+            slot: "p2",
+            name: online.mySlot === 1 ? playerName : opponentName,
+            connected: (online.mySlot === 1 ? online.me : online.opponent)?.connected ?? true,
+          },
         },
-        p2: {
-          slot: "p2",
-          name: online.mySlot === 1 ? playerName : opponentName,
-          connected: (online.mySlot === 1 ? online.me : online.opponent)?.connected ?? true,
-        },
-      },
-    }));
-  }, [isOnline, online.roomId, online.status, online.mySlot, online.winnerSlot, online.winReason, online.me, online.opponent, mySlot, playerName, opponentName]);
+      };
+    });
+  }, [
+    isOnline,
+    online.roomId,
+    online.seed,
+    online.turn,
+    online.status,
+    online.mySlot,
+    online.winnerSlot,
+    online.winReason,
+    online.me,
+    online.opponent,
+    seededSetup,
+    mySlot,
+    playerName,
+    opponentName,
+  ]);
 
   useEffect(() => {
     if (!isOnline) return;
@@ -208,9 +235,12 @@ export function SnowballGameWrapper({
       if (packet.type === "event" && packet.event.kind === "snow_shot") {
         if (packet.event.fromSlot === online.mySlot && !packet.isReplay) return;
         const outcome = packet.event.payload as OnlineShotOutcome;
-        shotSeqRef.current += 1;
-        setLatestOnlineShot({ seq: shotSeqRef.current, outcome });
         setRemoteAimSync(null);
+        // Fast-forward silently during replay (mid-game rejoin) instead of animating old shots
+        if (!packet.isReplay) {
+          shotSeqRef.current += 1;
+          setLatestOnlineShot({ seq: shotSeqRef.current, outcome });
+        }
         setOnlineSnap((prev) => ({
           ...prev,
           p1X: outcome.p1X,
@@ -303,6 +333,10 @@ export function SnowballGameWrapper({
     } catch {}
   };
 
+  const handleOpenExit = useCallback(() => setConfirmSurrender(true), []);
+  const handleFinalSnapshot = useCallback((url: string) => setSnapshotUrl(url), []);
+  const handleGameOver = useCallback((res: GameResult) => setResult(res), []);
+
   return (
     <div ref={containerRef} className="loki-wood-bg relative h-dvh w-full overflow-hidden" dir="rtl">
       <SnowballArena
@@ -318,9 +352,9 @@ export function SnowballGameWrapper({
         onlineClient={onlineClientAdapter}
         latestOnlineShot={isOnline ? latestOnlineShot : null}
         remoteAimSync={isOnline ? remoteAimSync : null}
-        onExit={() => setConfirmSurrender(true)}
-        onFinalSnapshot={(url) => setSnapshotUrl(url)}
-        onGameOver={(res) => setResult(res)}
+        onExit={handleOpenExit}
+        onFinalSnapshot={handleFinalSnapshot}
+        onGameOver={handleGameOver}
       />
 
       <SurrenderConfirmModal

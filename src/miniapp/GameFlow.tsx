@@ -70,10 +70,10 @@ function getTabPlayerId(tgId?: number | null): string {
   if (tgId) return String(tgId);
   try {
     const key = "loki_anon_player_id_v1";
-    const existing = window.sessionStorage.getItem(key);
+    const existing = window.localStorage.getItem(key);
     if (existing) return existing;
     const generated = `anon_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
-    window.sessionStorage.setItem(key, generated);
+    window.localStorage.setItem(key, generated);
     return generated;
   } catch {
     return `anon_${Math.random().toString(36).slice(2, 10)}`;
