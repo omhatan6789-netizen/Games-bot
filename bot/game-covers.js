@@ -3,6 +3,7 @@ import path from "node:path";
 import { Resvg } from "@resvg/resvg-js";
 
 const UNO_COVER_PATH = path.resolve(process.cwd(), "src/assets/images/uno_cover.jpg");
+const MEMORY_COVER_PATH = path.resolve(process.cwd(), "src/assets/images/covers/memory.png");
 
 const COVER_SPECS = {
   uno: { title: "اونو", fontSize: 108 },
@@ -515,6 +516,15 @@ export function renderGameCoverAsset(gameId) {
     const asset = {
       buf: fs.readFileSync(UNO_COVER_PATH),
       contentType: "image/jpeg",
+    };
+    pngCache.set(gameId, asset);
+    return asset;
+  }
+
+  if (gameId === "memory" && fs.existsSync(MEMORY_COVER_PATH)) {
+    const asset = {
+      buf: fs.readFileSync(MEMORY_COVER_PATH),
+      contentType: "image/png",
     };
     pngCache.set(gameId, asset);
     return asset;

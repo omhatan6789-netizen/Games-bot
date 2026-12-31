@@ -351,7 +351,7 @@ export async function handleInlineGamesQuery(ctx, quranGame = null) {
 
       if (hasHttpsCover) {
         const ext = game.id === "uno" ? "jpg" : "png";
-        const photoUrl = `${appUrl}/api/game-cover/${game.id}.${ext}?v=2`;
+        const photoUrl = `${appUrl}/api/game-cover/${game.id}.${ext}?v=3`;
         return {
           type: "photo",
           id: resultId,
