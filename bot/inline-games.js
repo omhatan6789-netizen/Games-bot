@@ -348,7 +348,8 @@ export async function handleInlineGamesQuery(ctx, quranGame = null) {
       const resultId = `mg:${game.id}:${roomId}:${mode === "2vs2" ? "2v2" : mode === "ffa" ? `f${maxPlayers}` : "1v1"}`;
 
       if (hasHttpsCover) {
-        const photoUrl = `${appUrl}/api/game-cover/${game.id}.png`;
+        const ext = game.id === "uno" ? "jpg" : "png";
+        const photoUrl = `${appUrl}/api/game-cover/${game.id}.${ext}?v=2`;
         return {
           type: "photo",
           id: resultId,

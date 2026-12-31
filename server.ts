@@ -74,7 +74,7 @@ import {
   getMatchRoom,
   startInlineMatchExpiryWatcher,
 } from "./bot/inline-games.js";
-import { isValidGameCoverId, renderGameCoverPng } from "./bot/game-covers.js";
+import { isValidGameCoverId, renderGameCoverAsset } from "./bot/game-covers.js";
 import { attachRealtimeServer, getRealtimeStats } from "./bot/realtime-server.js";
 
 const PORT = Number(process.env.PORT || 3000);
@@ -243,20 +243,20 @@ async function startServer() {
   });
 
   app.get("/api/game-cover/:file", (req, res) => {
-    const raw = String(req.params.file || "").replace(/\.png$/i, "");
+    const raw = String(req.params.file || "").replace(/\.(png|jpe?g)$/i, "");
     if (!isValidGameCoverId(raw)) {
       res.status(404).end();
       return;
     }
     try {
-      const png = renderGameCoverPng(raw);
-      if (!png) {
+      const asset = renderGameCoverAsset(raw);
+      if (!asset) {
         res.status(404).end();
         return;
       }
-      res.setHeader("Content-Type", "image/png");
+      res.setHeader("Content-Type", asset.contentType);
       res.setHeader("Cache-Control", "public, max-age=86400");
-      res.send(png);
+      res.send(asset.buf);
     } catch {
       res.status(500).end();
     }

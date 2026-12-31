@@ -1,6 +1,7 @@
 import { ChessPieceSvg } from "../games/chess/ChessPieces";
 import type { PieceColor, PieceType } from "../games/chess/chessEngine";
 import { BombSvg, PotatoChipSvg, SafeCrumbsSvg } from "../games/chips/components/PotatoChipSvg";
+import unoCoverImg from "../assets/images/uno_cover.jpg";
 import { PoolIllustration } from "./PoolIllustrations";
 import type { MiniGameId } from "./gamesRegistry";
 
@@ -418,12 +419,12 @@ export function GameCover({ gameId }: GameCoverProps) {
     );
   }
 
-  // Uploaded UNO cover artwork
+  // UNO cover artwork (tracked & bundled for Telegram Mini App)
   if (gameId === "uno") {
     return (
-      <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-2xl bg-[#0e1522]">
+      <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-2xl bg-[#6f2ad8]">
         <img
-          src="/assets/aistudio/B9C9D780-49D4-4F43-8BF1-ECD0ED8CFE95_0bb9f622.jpeg"
+          src={unoCoverImg}
           alt="أونو"
           className="h-full w-full object-cover object-center"
         />

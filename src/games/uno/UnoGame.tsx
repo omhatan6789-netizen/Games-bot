@@ -13,6 +13,7 @@ import { useOnlineMatch } from "../../miniapp/OnlineMatchContext";
 import { PlayerAvatar } from "../../miniapp/PlayerAvatar";
 import { PlayerBannerBg } from "../../miniapp/PlayerBannerBg";
 import { SurrenderConfirmModal } from "../../miniapp/SurrenderConfirmModal";
+import unoCarpetImg from "../../assets/images/uno_carpet.jpg";
 import { UnoCard } from "./UnoCard";
 import {
   UNO_COLOR_META,
@@ -1413,7 +1414,7 @@ export function UnoGame({
     >
       {/* Red Persian carpet background */}
       <img
-        src="/assets/aistudio/IMG_8298_35755f1b.JPG"
+        src={unoCarpetImg}
         alt=""
         className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
       />
@@ -1944,7 +1945,7 @@ export function UnoGame({
           preview={
             <div className="relative flex h-[180px] w-full items-center justify-center gap-4 overflow-hidden p-4">
               <img
-                src="/assets/aistudio/IMG_8298_35755f1b.JPG"
+                src={unoCarpetImg}
                 alt=""
                 className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
               />
