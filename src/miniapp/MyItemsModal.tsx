@@ -3,7 +3,13 @@ import { Check, Package, X } from "lucide-react";
 import { POOL_CUES, POOL_THEMES } from "../games/pool/game/poolCues";
 import { CuePreview } from "./CuePreview";
 import { PlayerAvatar } from "./PlayerAvatar";
-import { SHOP_DISCS, SHOP_FRAMES, type ShopState } from "./shopCatalog";
+import {
+  DEFAULT_CARD_ID,
+  SHOP_CARDS,
+  SHOP_DISCS,
+  SHOP_FRAMES,
+  type ShopState,
+} from "./shopCatalog";
 import type { TelegramUserInfo } from "./types";
 
 export interface PoolProfileState {
@@ -19,6 +25,7 @@ interface MyItemsModalProps {
   poolProfile: PoolProfileState;
   onEquipFrame: (frameId: string | null) => void;
   onEquipDisc: (discId: string | null) => void;
+  onEquipCard: (cardId: string) => void;
   onChangePoolItems: (next: Partial<PoolProfileState>) => void;
   onClose: () => void;
   onToast: (msg: string) => void;
@@ -32,6 +39,7 @@ export function MyItemsModal({
   poolProfile,
   onEquipFrame,
   onEquipDisc,
+  onEquipCard,
   onChangePoolItems,
   onClose,
   onToast,
@@ -49,6 +57,12 @@ export function MyItemsModal({
 
   const ownedFrameItems = SHOP_FRAMES.filter((f) => shopState.ownedFrames.includes(f.id));
   const ownedDiscItems = SHOP_DISCS.filter((d) => shopState.ownedDiscs.includes(d.id));
+  const ownedCardIds = Array.isArray(shopState.ownedCards)
+    ? shopState.ownedCards
+    : [DEFAULT_CARD_ID];
+  const ownedCardItems = SHOP_CARDS.filter(
+    (c) => c.isDefault || ownedCardIds.includes(c.id)
+  );
   const ownedCueIds = Array.isArray(shopState.ownedCues) ? shopState.ownedCues : ["basic"];
   const ownedCueItems = POOL_CUES.filter(
     (c) => c.id !== "basic" && ownedCueIds.includes(c.id)
@@ -168,6 +182,65 @@ export function MyItemsModal({
                     />
                     <span className="mt-1 w-full truncate text-center text-[11px] font-extrabold text-slate-800 dark:text-white">
                       {frame.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* 1.5 Memory Match Card Backs */}
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                تطابق البطاقات (شكل البطاقة لك فقط)
+              </h3>
+              <span className="text-[11px] font-bold text-violet-500 dark:text-violet-300 tabular-nums">
+                {ownedCardItems.length}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              {ownedCardItems.map((card) => {
+                const active = (shopState.equippedCardId || DEFAULT_CARD_ID) === card.id;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    onClick={() => {
+                      onEquipCard(card.id);
+                      onToast(
+                        card.isDefault
+                          ? "تم اختيار بطاقة القط الذهبي الأساسية"
+                          : `تم تفعيل بطاقة «${card.name}»`
+                      );
+                    }}
+                    className={`relative flex cursor-pointer flex-col items-center rounded-2xl border p-2 transition active:scale-[0.97] ${
+                      active
+                        ? card.isDefault
+                          ? "border-violet-500 bg-violet-500/10 ring-1 ring-violet-400"
+                          : "border-amber-400 bg-amber-400/10 ring-1 ring-amber-300"
+                        : "border-violet-200/80 bg-violet-50/50 hover:border-violet-300 dark:border-[#30245c] dark:bg-[#120d26]"
+                    }`}
+                  >
+                    {active && (
+                      <span
+                        className={`absolute end-1.5 top-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full ${
+                          card.isDefault
+                            ? "bg-violet-500 text-white"
+                            : "bg-amber-400 text-amber-950"
+                        }`}
+                      >
+                        <Check className="h-3 w-3 stroke-[3]" />
+                      </span>
+                    )}
+                    <img
+                      src={card.image}
+                      alt={card.name}
+                      className="h-20 w-14 rounded-lg object-cover shadow-md"
+                    />
+                    <span className="mt-1.5 w-full truncate text-center text-[11px] font-extrabold text-slate-800 dark:text-white">
+                      {card.isDefault ? "الأساسي" : card.name}
                     </span>
                   </button>
                 );

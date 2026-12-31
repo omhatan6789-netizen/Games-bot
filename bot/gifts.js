@@ -1,5 +1,6 @@
 import { pool } from "./db.js";
 import {
+  ALL_CARD_IDS,
   ALL_CUE_IDS,
   ALL_DISC_IDS,
   ALL_FRAME_IDS,
@@ -48,6 +49,7 @@ async function ensureReady() {
 
 const VALID_FRAMES_SET = new Set(ALL_FRAME_IDS);
 const VALID_DISCS_SET = new Set(ALL_DISC_IDS);
+const VALID_CARDS_SET = new Set(ALL_CARD_IDS);
 const VALID_CUES_SET = new Set(ALL_CUE_IDS);
 
 function normalizeArray(value, validSet) {
@@ -275,7 +277,7 @@ export async function checkRecipientOwnsItem(recipientId, kind, itemId) {
 
   try {
     const res = await pool.query(
-      `SELECT owned_frames, owned_discs, owned_cues, media_unlocked
+      `SELECT owned_frames, owned_discs, owned_cards, owned_cues, media_unlocked
        FROM miniapp_wallets WHERE user_id = $1 LIMIT 1`,
       [rid]
     );
@@ -287,6 +289,9 @@ export async function checkRecipientOwnsItem(recipientId, kind, itemId) {
     }
     if (kind === "disc") {
       return { owned: normalizeArray(row.owned_discs, VALID_DISCS_SET).includes(itemId), isVip: false };
+    }
+    if (kind === "card") {
+      return { owned: normalizeArray(row.owned_cards, VALID_CARDS_SET).includes(itemId), isVip: false };
     }
     if (kind === "cue") {
       return { owned: normalizeArray(row.owned_cues, VALID_CUES_SET).includes(itemId), isVip: false };
@@ -308,7 +313,11 @@ export async function sendGift({
     return { ok: false, error: "يرجى فتح التطبيق من داخل تيليجرام.", status: 401 };
   }
   const price = getItemPrice(kind, itemId);
-  if (price === null || (kind === "cue" && itemId === "basic")) {
+  if (
+    price === null ||
+    (kind === "cue" && itemId === "basic") ||
+    (kind === "card" && itemId === "cat_default")
+  ) {
     return { ok: false, error: "لا يمكن إهداء هذا العنصر.", status: 400 };
   }
   if (!(await ensureReady())) {
@@ -417,6 +426,24 @@ export async function sendGift({
       await client.query(
         `UPDATE miniapp_wallets SET owned_discs = $2::jsonb, updated_at = NOW() WHERE user_id = $1`,
         [recipientId, JSON.stringify([...owned, itemId])]
+      );
+    } else if (kind === "card") {
+      const owned = normalizeArray(recipientRow?.owned_cards, VALID_CARDS_SET);
+      if (owned.includes(itemId)) {
+        await client.query("ROLLBACK");
+        return {
+          ok: false,
+          alreadyOwned: true,
+          error: `${recipient.name} معه هذا الغرض بالفعل.`,
+          status: 409,
+        };
+      }
+      const nextOwned = owned.includes("cat_default")
+        ? [...owned, itemId]
+        : ["cat_default", ...owned, itemId];
+      await client.query(
+        `UPDATE miniapp_wallets SET owned_cards = $2::jsonb, updated_at = NOW() WHERE user_id = $1`,
+        [recipientId, JSON.stringify(nextOwned)]
       );
     } else if (kind === "cue") {
       const owned = normalizeArray(recipientRow?.owned_cues, VALID_CUES_SET);

@@ -3,7 +3,7 @@ import { Film, Gift, Loader2, X } from "lucide-react";
 import { POOL_CUES } from "../games/pool/game/poolCues";
 import { CuePreview } from "./CuePreview";
 import { PlayerAvatar } from "./PlayerAvatar";
-import { getDiscById, getFrameById } from "./shopCatalog";
+import { getCardById, getDiscById, getFrameById } from "./shopCatalog";
 import type { GiftEntry, TelegramUserInfo } from "./types";
 
 interface GiftsModalProps {
@@ -128,6 +128,7 @@ export function GiftsModal({ open, user, onClose }: GiftsModalProps) {
               {gifts.map((gift) => {
                 const frame = gift.kind === "frame" ? getFrameById(gift.itemId) : null;
                 const disc = gift.kind === "disc" ? getDiscById(gift.itemId) : null;
+                const card = gift.kind === "card" ? getCardById(gift.itemId) : null;
                 const cue =
                   gift.kind === "cue"
                     ? POOL_CUES.find((c) => c.id === gift.itemId) || null
@@ -137,9 +138,11 @@ export function GiftsModal({ open, user, onClose }: GiftsModalProps) {
                     ? "إطار أفاتار"
                     : gift.kind === "disc"
                       ? "قرص كونكت فور"
-                      : gift.kind === "media"
-                        ? "اشتراك الخلفيات والفيديو"
-                        : "عصا بلياردو";
+                      : gift.kind === "card"
+                        ? "بطاقة تطابق"
+                        : gift.kind === "media"
+                          ? "اشتراك الخلفيات والفيديو"
+                          : "عصا بلياردو";
 
                 return (
                   <div
@@ -166,6 +169,12 @@ export function GiftsModal({ open, user, onClose }: GiftsModalProps) {
                           src={disc.image}
                           alt={disc.name}
                           className="h-12 w-12 rounded-full object-cover shadow-md"
+                        />
+                      ) : card ? (
+                        <img
+                          src={card.image}
+                          alt={card.name}
+                          className="h-14 w-10 rounded-md object-cover shadow-md"
                         />
                       ) : gift.kind === "media" ? (
                         <Film className="h-7 w-7 text-amber-200" />

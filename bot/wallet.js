@@ -1,5 +1,6 @@
 import { pool } from "./db.js";
 import {
+  ALL_CARD_IDS,
   ALL_CUE_IDS,
   ALL_DISC_IDS,
   ALL_FRAME_IDS,
@@ -28,6 +29,7 @@ function normalizeStringArray(value, validSet = null) {
 
 const VALID_FRAMES_SET = new Set(ALL_FRAME_IDS);
 const VALID_DISCS_SET = new Set(ALL_DISC_IDS);
+const VALID_CARDS_SET = new Set(ALL_CARD_IDS);
 const VALID_CUES_SET = new Set(ALL_CUE_IDS);
 
 function formatWalletRow(userId, row) {
@@ -38,6 +40,12 @@ function formatWalletRow(userId, row) {
   const ownedDiscs = isInfinite
     ? [...ALL_DISC_IDS]
     : normalizeStringArray(row?.owned_discs, VALID_DISCS_SET);
+  const rawCards = normalizeStringArray(row?.owned_cards, VALID_CARDS_SET);
+  const ownedCards = isInfinite
+    ? [...ALL_CARD_IDS]
+    : rawCards.includes("cat_default")
+      ? rawCards
+      : ["cat_default", ...rawCards];
   const rawCues = normalizeStringArray(row?.owned_cues, VALID_CUES_SET);
   const ownedCues = isInfinite
     ? [...ALL_CUE_IDS]
@@ -53,6 +61,12 @@ function formatWalletRow(userId, row) {
     typeof row?.equipped_disc_id === "string" && VALID_DISCS_SET.has(row.equipped_disc_id)
       ? row.equipped_disc_id
       : null;
+  const equippedCardId =
+    typeof row?.equipped_card_id === "string" &&
+    VALID_CARDS_SET.has(row.equipped_card_id) &&
+    ownedCards.includes(row.equipped_card_id)
+      ? row.equipped_card_id
+      : "cat_default";
   const equippedCueId =
     typeof row?.equipped_cue_id === "string" &&
     VALID_CUES_SET.has(row.equipped_cue_id) &&
@@ -73,6 +87,8 @@ function formatWalletRow(userId, row) {
     equippedFrameId,
     ownedDiscs,
     equippedDiscId,
+    ownedCards,
+    equippedCardId,
     ownedCues,
     equippedCueId,
     equippedThemeId,
@@ -91,6 +107,8 @@ export async function ensureWalletSchema() {
       equipped_frame_id TEXT,
       owned_discs JSONB NOT NULL DEFAULT '[]'::jsonb,
       equipped_disc_id TEXT,
+      owned_cards JSONB NOT NULL DEFAULT '["cat_default"]'::jsonb,
+      equipped_card_id TEXT NOT NULL DEFAULT 'cat_default',
       owned_cues JSONB NOT NULL DEFAULT '["basic"]'::jsonb,
       equipped_cue_id TEXT NOT NULL DEFAULT 'basic',
       equipped_theme_id TEXT NOT NULL DEFAULT 'classic_blue',
@@ -100,7 +118,9 @@ export async function ensureWalletSchema() {
   `);
   await pool.query(`
     ALTER TABLE miniapp_wallets
-    ADD COLUMN IF NOT EXISTS media_unlocked BOOLEAN NOT NULL DEFAULT FALSE
+    ADD COLUMN IF NOT EXISTS media_unlocked BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS owned_cards JSONB NOT NULL DEFAULT '["cat_default"]'::jsonb,
+    ADD COLUMN IF NOT EXISTS equipped_card_id TEXT NOT NULL DEFAULT 'cat_default'
   `);
 }
 
@@ -254,6 +274,34 @@ export async function purchaseWalletItem(userId, kind, itemId) {
       return { ok: true, wallet: formatWalletRow(uid, updated.rows[0]) };
     }
 
+    if (kind === "card") {
+      if (wallet.ownedCards.includes(itemId)) {
+        const updated = await client.query(
+          `UPDATE miniapp_wallets SET equipped_card_id = $2, updated_at = NOW() WHERE user_id = $1 RETURNING *`,
+          [uid, itemId]
+        );
+        await client.query("COMMIT");
+        return { ok: true, alreadyOwned: true, wallet: formatWalletRow(uid, updated.rows[0]) };
+      }
+      if (!vip && wallet.coins < price) {
+        await client.query("ROLLBACK");
+        return { ok: false, error: "رصيدك غير كافٍ لشراء هذه البطاقة.", status: 400, wallet };
+      }
+      const nextCards = [...wallet.ownedCards, itemId];
+      const updated = await client.query(
+        `UPDATE miniapp_wallets
+         SET coins = CASE WHEN $4 THEN coins ELSE coins - $2 END,
+             owned_cards = $3::jsonb,
+             equipped_card_id = $5,
+             updated_at = NOW()
+         WHERE user_id = $1
+         RETURNING *`,
+        [uid, price, JSON.stringify(nextCards), vip, itemId]
+      );
+      await client.query("COMMIT");
+      return { ok: true, wallet: formatWalletRow(uid, updated.rows[0]) };
+    }
+
     if (kind === "cue") {
       if (wallet.ownedCues.includes(itemId)) {
         const updated = await client.query(
@@ -319,6 +367,18 @@ export async function equipWalletItem(userId, kind, itemId) {
     const res = await pool.query(
       `UPDATE miniapp_wallets SET equipped_disc_id = $2, updated_at = NOW() WHERE user_id = $1 RETURNING *`,
       [uid, value]
+    );
+    return { ok: true, wallet: formatWalletRow(uid, res.rows[0]) };
+  }
+
+  if (kind === "card") {
+    const nextCard = value || "cat_default";
+    if (nextCard !== "cat_default" && !wallet.ownedCards.includes(nextCard)) {
+      return { ok: false, error: "لا تملك هذه البطاقة.", status: 403 };
+    }
+    const res = await pool.query(
+      `UPDATE miniapp_wallets SET equipped_card_id = $2, updated_at = NOW() WHERE user_id = $1 RETURNING *`,
+      [uid, nextCard]
     );
     return { ok: true, wallet: formatWalletRow(uid, res.rows[0]) };
   }

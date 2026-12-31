@@ -29,8 +29,12 @@ import { CuePreview } from "./CuePreview";
 import type { TranslationDict } from "./i18n";
 import { PlayerAvatar } from "./PlayerAvatar";
 import {
+  DEFAULT_CARD_ID,
+  SHOP_CARDS,
   SHOP_DISCS,
   SHOP_FRAMES,
+  getCardById,
+  type ShopCardItem,
   type ShopCategory,
   type ShopDiscItem,
   type ShopFrameItem,
@@ -46,6 +50,8 @@ interface ShopViewProps {
   onEquipFrame: (frameId: string | null) => void;
   onBuyDisc: (disc: ShopDiscItem) => boolean;
   onEquipDisc: (discId: string | null) => void;
+  onBuyCard: (card: ShopCardItem) => boolean;
+  onEquipCard: (cardId: string) => void;
   onBuyCue: (cue: PoolCueSpec) => boolean;
   onEquipCue: (cueId: string) => void;
   onOpenBuyCoins: () => void;
@@ -63,17 +69,20 @@ const MEDIA_PACKAGE_ITEM = {
 type SelectedItem =
   | { kind: "frame"; item: ShopFrameItem }
   | { kind: "disc"; item: ShopDiscItem }
+  | { kind: "card"; item: ShopCardItem }
   | { kind: "cue"; item: PoolCueSpec }
   | { kind: "media"; item: typeof MEDIA_PACKAGE_ITEM }
   | null;
 
 const SHOP_POOL_CUES: PoolCueSpec[] = POOL_CUES.filter((c) => c.id !== "basic");
+const SHOP_PAID_CARDS: ShopCardItem[] = SHOP_CARDS.filter((c) => !c.isDefault);
 
 const CATEGORIES: Array<{ id: ShopCategory; label: string }> = [
   { id: "all", label: "الكل" },
   { id: "frames", label: "فريمات" },
   { id: "connect4", label: "كونكت فور" },
   { id: "pool", label: "بلياردو" },
+  { id: "cards", label: "البطاقات" },
 ];
 
 async function buildGiftPreviewDataUrl(selected: SelectedItem): Promise<string | null> {
@@ -406,6 +415,8 @@ export function ShopView({
   onEquipFrame,
   onBuyDisc,
   onEquipDisc,
+  onBuyCard,
+  onEquipCard,
   onBuyCue,
   onEquipCue,
   onOpenBuyCoins,
@@ -446,15 +457,20 @@ export function ShopView({
     [user?.first_name, user?.last_name].filter(Boolean).join(" ").trim() ||
     (user?.username ? `@${user.username}` : t.guestName);
 
-  const dailyOffer = SHOP_FRAMES[0];
-  const isDailyOwned = shopState.ownedFrames.includes(dailyOffer.id);
-  const isDailyEquipped = shopState.equippedFrameId === dailyOffer.id;
+  const ownedCards = Array.isArray(shopState.ownedCards)
+    ? shopState.ownedCards
+    : [DEFAULT_CARD_ID];
+  const ownedCues = Array.isArray(shopState.ownedCues) ? shopState.ownedCues : ["basic"];
+
+  const dailyOfferCard = getCardById("luffy_vintage");
+  const isDailyOwned = ownedCards.includes(dailyOfferCard.id);
+  const isDailyEquipped = shopState.equippedCardId === dailyOfferCard.id;
 
   const showFrames = category === "all" || category === "frames";
+  const showCards = category === "all" || category === "cards";
   const showDiscs = category === "all" || category === "connect4";
   const showCues = category === "all" || category === "pool";
   const isInfinite = Boolean(shopState.isInfinite);
-  const ownedCues = Array.isArray(shopState.ownedCues) ? shopState.ownedCues : ["basic"];
 
   const closeModal = () => {
     setSelected(null);
@@ -618,6 +634,25 @@ export function ShopView({
       } else {
         onToast("رصيدك غير كافٍ لشراء هذا القرص");
       }
+    } else if (selected.kind === "card") {
+      const card = selected.item;
+      if (ownedCards.includes(card.id)) {
+        const next = shopState.equippedCardId === card.id ? DEFAULT_CARD_ID : card.id;
+        onEquipCard(next);
+        onToast(
+          next === DEFAULT_CARD_ID
+            ? "تم العودة لبطاقة القط الذهبي الأساسية"
+            : `تم تفعيل بطاقة «${card.name}» (تظهر لك وحدك)`
+        );
+        closeModal();
+        return;
+      }
+      if (onBuyCard(card)) {
+        onToast(`مبروك! اشتريت وتفعّلت بطاقة «${card.name}» (تظهر لك وحدك)`);
+        closeModal();
+      } else {
+        onToast("رصيدك غير كافٍ لشراء هذه البطاقة");
+      }
     } else {
       const c = selected.item;
       if (ownedCues.includes(c.id)) {
@@ -670,7 +705,7 @@ export function ShopView({
             </div>
 
             <h2 className="text-3xl font-black leading-tight drop-shadow-sm">
-              {dailyOffer.name}
+              بطاقة {dailyOfferCard.name}
             </h2>
 
             <div className="inline-flex items-center gap-1.5 rounded-full bg-black/25 px-3 py-1 text-xs font-bold text-white/95 tabular-nums backdrop-blur-xs">
@@ -681,40 +716,49 @@ export function ShopView({
             <div className="pt-1.5">
               <button
                 type="button"
-                onClick={() => setSelected({ kind: "frame", item: dailyOffer })}
+                onClick={() => setSelected({ kind: "card", item: dailyOfferCard })}
                 className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-2xl bg-amber-300 px-5 text-base font-black text-amber-950 shadow-lg shadow-black/20 transition hover:bg-amber-200 active:scale-95 tabular-nums"
               >
                 {isDailyOwned ? (
                   <>
                     <Check className="h-4 w-4 stroke-[3]" />
-                    <span>{isDailyEquipped ? "مُفعّل" : "مملوك"}</span>
+                    <span>{isDailyEquipped ? "مُفعّلة" : "مملوكة"}</span>
                   </>
-                ) : dailyOffer.price === 0 ? (
-                  <span>مجاني</span>
                 ) : (
                   <>
                     <Coins className="h-5 w-5 text-amber-700" />
-                    <span>{dailyOffer.price}</span>
+                    <span>{dailyOfferCard.price}</span>
                   </>
                 )}
               </button>
             </div>
           </div>
 
-          {/* Daily Offer Frame Preview with User Avatar inside */}
+          {/* Daily Offer Luffy Card Pair Preview with bright yellow "جديد" badge on top */}
           <button
             type="button"
-            onClick={() => setSelected({ kind: "frame", item: dailyOffer })}
-            className="relative flex h-36 w-36 shrink-0 cursor-pointer items-center justify-center rounded-3xl bg-black/25 p-1 ring-1 ring-white/25 backdrop-blur-xs transition active:scale-95"
-            aria-label={dailyOffer.name}
+            onClick={() => setSelected({ kind: "card", item: dailyOfferCard })}
+            className="relative flex h-36 w-36 shrink-0 cursor-pointer items-center justify-center rounded-3xl bg-black/25 p-2.5 ring-1 ring-white/25 backdrop-blur-xs transition active:scale-95"
+            aria-label={dailyOfferCard.name}
           >
-            <PlayerAvatar
-              name={displayName}
-              photoUrl={user?.photo_url}
-              frameId={dailyOffer.id}
-              size="xl"
-              className="!h-[132px] !w-[132px]"
-            />
+            <span className="absolute -top-2 start-2.5 z-20 rounded-full bg-[#facc15] px-2.5 py-0.5 text-[11px] font-black text-[#1c1306] shadow-md ring-1 ring-[#1a1026]/20">
+              جديد
+            </span>
+            <div className="relative flex h-full w-full items-center justify-center">
+              <img
+                src={dailyOfferCard.image}
+                alt=""
+                aria-hidden="true"
+                draggable={false}
+                className="h-[96px] w-[70px] -translate-x-2.5 translate-y-1 -rotate-[9deg] rounded-xl border-[2px] border-[#150821] object-cover shadow-lg shadow-black/45"
+              />
+              <img
+                src={dailyOfferCard.image}
+                alt={dailyOfferCard.name}
+                draggable={false}
+                className="absolute h-[96px] w-[70px] translate-x-2.5 -translate-y-0.5 rotate-[7deg] rounded-xl border-[2px] border-[#150821] object-cover shadow-xl shadow-black/55"
+              />
+            </div>
           </button>
         </div>
       </section>
@@ -1012,6 +1056,83 @@ export function ShopView({
         </SmoothCarousel>
       )}
 
+      {/* Memory Match Card Backs Horizontal Carousel (VERY BOTTOM — matches IMG_8338 style, NO 'جديد' badge here) */}
+      {showCards && (
+        <SmoothCarousel title="البطاقات" count={SHOP_PAID_CARDS.length}>
+          {SHOP_PAID_CARDS.map((card) => {
+            const owned = ownedCards.includes(card.id);
+            const equipped = shopState.equippedCardId === card.id;
+
+            return (
+              <button
+                key={card.id}
+                type="button"
+                draggable={false}
+                onClick={() => setSelected({ kind: "card", item: card })}
+                className="group flex w-[148px] shrink-0 cursor-pointer select-none flex-col text-start transition active:scale-[0.97]"
+              >
+                {/* Signature blue thick rounded frame matching IMG_8338 */}
+                <div
+                  className={`relative aspect-square w-full rounded-[24px] bg-[#2b74d1] p-[8px] shadow-lg ${
+                    equipped ? "ring-2 ring-amber-300 shadow-amber-500/25" : ""
+                  }`}
+                >
+                  <div
+                    className={`relative flex h-full w-full items-center justify-center overflow-hidden rounded-[17px] bg-gradient-to-b ${card.bgClass}`}
+                  >
+                    {owned && (
+                      <span
+                        className={`absolute end-2 top-2 z-20 flex h-6 w-6 items-center justify-center rounded-full shadow-sm ${
+                          equipped
+                            ? "bg-amber-300 text-amber-950"
+                            : "bg-emerald-400 text-emerald-950"
+                        }`}
+                      >
+                        <Check className="h-3.5 w-3.5 stroke-[3]" />
+                      </span>
+                    )}
+
+                    {/* Pair of overlapping tilted card backs */}
+                    <div className="relative flex h-full w-full items-center justify-center transition-transform duration-200 group-hover:scale-[1.04]">
+                      <img
+                        src={card.image}
+                        alt=""
+                        aria-hidden="true"
+                        draggable={false}
+                        className="h-[78px] w-[58px] -translate-x-3 translate-y-0.5 -rotate-[8deg] rounded-[9px] border-[1.75px] border-[#150821] object-cover shadow-lg shadow-black/45"
+                      />
+                      <img
+                        src={card.image}
+                        alt={card.name}
+                        draggable={false}
+                        className="absolute h-[78px] w-[58px] translate-x-3 -translate-y-0.5 rotate-[7deg] rounded-[9px] border-[1.75px] border-[#150821] object-cover shadow-xl shadow-black/55"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <p className="mt-2 truncate px-1 text-sm font-extrabold text-slate-900 dark:text-white">
+                  {card.name}
+                </p>
+
+                <div className="mt-0.5 flex items-center gap-1 px-1 text-xs font-extrabold text-amber-500 dark:text-amber-300 tabular-nums">
+                  {equipped ? (
+                    <span className="text-emerald-500 dark:text-emerald-300">مُفعّلة لك</span>
+                  ) : owned ? (
+                    <span className="text-violet-500 dark:text-violet-300">مملوكة</span>
+                  ) : (
+                    <>
+                      <Coins className="h-3.5 w-3.5" />
+                      <span>{card.price}</span>
+                    </>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </SmoothCarousel>
+      )}
+
       {/* Purchase / Equip Modal */}
       {selected && (
         <div
@@ -1032,9 +1153,11 @@ export function ShopView({
                     ? "إطار أفاتار"
                     : selected.kind === "disc"
                       ? "قرص كونكت فور"
-                      : selected.kind === "media"
-                        ? "اشتراك مدى الحياة"
-                        : "عصا بلياردو"}
+                      : selected.kind === "card"
+                        ? "بطاقة تطابق (تظهر لك فقط)"
+                        : selected.kind === "media"
+                          ? "اشتراك مدى الحياة"
+                          : "عصا بلياردو"}
               </span>
               <button
                 type="button"
@@ -1078,6 +1201,26 @@ export function ShopView({
                   alt={selected.item.name}
                   className="h-32 w-32 rounded-full object-cover shadow-2xl shadow-black/50"
                 />
+              ) : selected.kind === "card" ? (
+                <div className="relative flex h-44 w-44 items-center justify-center rounded-[26px] bg-[#2b74d1] p-2.5 shadow-xl">
+                  <div
+                    className={`relative flex h-full w-full items-center justify-center overflow-hidden rounded-[18px] bg-gradient-to-b ${selected.item.bgClass}`}
+                  >
+                    <img
+                      src={selected.item.image}
+                      alt=""
+                      aria-hidden="true"
+                      draggable={false}
+                      className="h-[108px] w-[78px] -translate-x-4 translate-y-1 -rotate-[9deg] rounded-xl border-[2px] border-[#150821] object-cover shadow-xl shadow-black/50"
+                    />
+                    <img
+                      src={selected.item.image}
+                      alt={selected.item.name}
+                      draggable={false}
+                      className="absolute h-[108px] w-[78px] translate-x-4 -translate-y-0.5 rotate-[7deg] rounded-xl border-[2px] border-[#150821] object-cover shadow-2xl shadow-black/60"
+                    />
+                  </div>
+                </div>
               ) : selected.kind === "media" ? (
                 <div className="flex h-28 w-28 items-center justify-center rounded-3xl bg-white/15 ring-1 ring-white/30">
                   <Film className="h-14 w-14 text-amber-200" />
@@ -1090,6 +1233,11 @@ export function ShopView({
               <h3 className="mt-4 text-xl font-black text-white">
                 {selected.kind === "cue" ? selected.item.nameAr : selected.item.name}
               </h3>
+              {selected.kind === "card" && (
+                <p className="mt-1 text-center text-xs font-semibold text-white/85">
+                  تظهر لك فقط على جهازك في لعبة تطابق البطاقات ولا يراها الخصوم
+                </p>
+              )}
               {selected.kind === "media" && (
                 <p className="mt-1.5 text-center text-xs font-semibold text-white/85">
                   يدعم الخلفيات والصور المتحركة (GIF) والفيديو حتى 20 ثانية — دفع لمرة واحدة فقط
@@ -1111,17 +1259,21 @@ export function ShopView({
                   ? shopState.ownedFrames.includes(selected.item.id)
                   : selected.kind === "disc"
                     ? shopState.ownedDiscs.includes(selected.item.id)
-                    : selected.kind === "media"
-                      ? Boolean(shopState.mediaUnlocked || isInfinite)
-                      : ownedCues.includes(selected.item.id);
+                    : selected.kind === "card"
+                      ? ownedCards.includes(selected.item.id)
+                      : selected.kind === "media"
+                        ? Boolean(shopState.mediaUnlocked || isInfinite)
+                        : ownedCues.includes(selected.item.id);
               const equipped =
                 selected.kind === "frame"
                   ? shopState.equippedFrameId === selected.item.id
                   : selected.kind === "disc"
                     ? shopState.equippedDiscId === selected.item.id
-                    : selected.kind === "media"
-                      ? Boolean(shopState.mediaUnlocked || isInfinite)
-                      : shopState.equippedCueId === selected.item.id;
+                    : selected.kind === "card"
+                      ? shopState.equippedCardId === selected.item.id
+                      : selected.kind === "media"
+                        ? Boolean(shopState.mediaUnlocked || isInfinite)
+                        : shopState.equippedCueId === selected.item.id;
               const canAfford = isInfinite || shopState.coins >= selected.item.price;
 
               if (giftMode) {

@@ -340,9 +340,11 @@ export async function handleInlineGamesQuery(ctx, quranGame = null) {
       const playersDesc =
         mode === "2vs2"
           ? "فريقين (2vs2)"
-          : maxPlayers > 2
-            ? `حتى ${maxPlayers} لاعبين`
-            : "1 ضد 1";
+          : game.id === "memory"
+            ? "1v1 أو 3 لاعبين أو 2vs2"
+            : maxPlayers > 2
+              ? `حتى ${maxPlayers} لاعبين`
+              : "1 ضد 1";
       const caption = `🎮 تحدي ${game.title}${labelSuffix}\n\n${senderName} يتحدّاك في ${game.title} (${playersDesc})!\n⏳ صلاحية الغرفة 5 دقائق.`;
       const reply_markup = buildRoomKeyboard(game.id, roomId, senderId, mode, maxPlayers);
       const resultId = `mg:${game.id}:${roomId}:${mode === "2vs2" ? "2v2" : mode === "ffa" ? `f${maxPlayers}` : "1v1"}`;

@@ -27,6 +27,8 @@ export interface WalletState {
   equippedFrameId: string | null;
   ownedDiscs: string[];
   equippedDiscId: string | null;
+  ownedCards?: string[];
+  equippedCardId?: string;
   ownedCues: string[];
   equippedCueId: string;
   equippedThemeId: string;
@@ -37,7 +39,7 @@ export interface GiftEntry {
   senderId: string;
   senderName: string;
   senderUsername: string | null;
-  kind: "frame" | "disc" | "cue" | "media";
+  kind: "frame" | "disc" | "card" | "cue" | "media";
   itemId: string;
   itemName: string;
   price: number;

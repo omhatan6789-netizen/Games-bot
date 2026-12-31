@@ -490,12 +490,12 @@ function handleStartMatch(ws) {
 
   // Compact active players into contiguous seats so turn order & 2v2 teams line up cleanly.
   const active = room.players.filter(Boolean);
-  if (room.gameId === "uno" && active.length === 4) {
+  if ((room.gameId === "uno" || room.gameId === "memory") && active.length === 4) {
     room.mode = "2vs2";
     active.forEach((p, idx) => {
       p.team = idx % 2 === 0 ? 0 : 1;
     });
-  } else if (room.gameId === "uno") {
+  } else if (room.gameId === "uno" || room.gameId === "memory") {
     room.mode = active.length === 2 ? "1vs1" : "ffa";
     active.forEach((p, idx) => {
       p.team = idx;

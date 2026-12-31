@@ -48,6 +48,7 @@ interface GameFlowProps {
   botPhotoUrl: string | null;
   equippedFrameId: string | null;
   equippedDiscId: string | null;
+  equippedCardId?: string;
   customBanner?: string | null;
   chatPrivacy?: ChatPrivacy;
   poolProfile: PoolProfileState;
@@ -97,6 +98,7 @@ export function GameFlow({
   botPhotoUrl,
   equippedFrameId,
   equippedDiscId,
+  equippedCardId = "cat_default",
   customBanner = null,
   chatPrivacy = "everyone",
   poolProfile: profile,
@@ -291,7 +293,12 @@ export function GameFlow({
             <NumberSortGame difficulty={difficulty} {...resolvedCommonProps} />
           )}
           {game.id === "memory" && (
-            <MemoryMatchGame difficulty={difficulty} {...resolvedCommonProps} />
+            <MemoryMatchGame
+              difficulty={difficulty}
+              botMode="1vs1"
+              equippedCardId={equippedCardId}
+              {...resolvedCommonProps}
+            />
           )}
           {game.id === "find" && (
             <FindOddGame difficulty={difficulty} {...resolvedCommonProps} />

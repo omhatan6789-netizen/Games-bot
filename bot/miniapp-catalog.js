@@ -85,6 +85,16 @@ export const DISC_PRICES = {
   flower: 200,
 };
 
+export const CARD_PRICES = {
+  cat_default: 0,
+  gold_pouch: 200,
+  crimson_claws: 350,
+  navy_scorpion: 500,
+  blood_lily: 650,
+  ace_scarab: 800,
+  luffy_vintage: 1000,
+};
+
 export const CUE_PRICES = {
   basic: 0,
   // Classic cues (2000 - 2400)
@@ -154,6 +164,7 @@ export const VALID_THEME_IDS = new Set([
 
 export const ALL_FRAME_IDS = Object.keys(FRAME_PRICES);
 export const ALL_DISC_IDS = Object.keys(DISC_PRICES);
+export const ALL_CARD_IDS = Object.keys(CARD_PRICES);
 export const ALL_CUE_IDS = Object.keys(CUE_PRICES);
 
 export const ITEM_LABELS_AR = {
@@ -181,11 +192,21 @@ export const ITEM_LABELS_AR = {
     candy: "حلوى",
     flower: "زهرة",
   },
+  card: {
+    cat_default: "القط الذهبي",
+    gold_pouch: "كيس الذهب",
+    crimson_claws: "مخالب قرمزية",
+    navy_scorpion: "العقرب الذهبي",
+    blood_lily: "الزنبقة القرمزية",
+    ace_scarab: "آس الجعران",
+    luffy_vintage: "لوفي",
+  },
 };
 
 export const ITEM_KIND_LABELS_AR = {
   frame: "إطار أفاتار",
   disc: "قرص كونكت فور",
+  card: "بطاقة تطابق",
   cue: "عصا بلياردو",
   media: "حزمة الخلفيات والفيديو",
 };
@@ -200,6 +221,9 @@ export function getItemPrice(kind, itemId) {
   }
   if (kind === "disc" && Object.hasOwn(DISC_PRICES, itemId)) {
     return DISC_PRICES[itemId];
+  }
+  if (kind === "card" && Object.hasOwn(CARD_PRICES, itemId)) {
+    return CARD_PRICES[itemId];
   }
   if (kind === "cue" && Object.hasOwn(CUE_PRICES, itemId)) {
     return CUE_PRICES[itemId];

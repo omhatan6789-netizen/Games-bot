@@ -12,11 +12,14 @@ import { HomeView } from "./miniapp/HomeView";
 import { BRAND_NAME, LANGUAGE_OPTIONS, TRANSLATIONS } from "./miniapp/i18n";
 import { MyItemsModal, type PoolProfileState } from "./miniapp/MyItemsModal";
 import {
+  DEFAULT_CARD_ID,
   MATCH_WIN_COINS,
+  SHOP_CARDS,
   SHOP_DISCS,
   SHOP_FRAMES,
   loadShopState,
   saveShopState,
+  type ShopCardItem,
   type ShopDiscItem,
   type ShopFrameItem,
   type ShopState,
@@ -69,6 +72,7 @@ function saveLocalWinPoints(wins: Record<string, number>) {
 
 const ALL_FRAME_IDS = SHOP_FRAMES.map((f) => f.id);
 const ALL_DISC_IDS = SHOP_DISCS.map((d) => d.id);
+const ALL_CARD_IDS = SHOP_CARDS.map((c) => c.id);
 const ALL_CUE_IDS = POOL_CUES.map((c) => c.id);
 
 function loadPoolProfile(): PoolProfileState {
@@ -187,6 +191,11 @@ export default function App() {
   const isRtl = langMeta.dir === "rtl";
 
   const applyServerWallet = useCallback((wallet: WalletState) => {
+    const ownedCards = Array.from(new Set([DEFAULT_CARD_ID, ...(wallet.ownedCards || [])]));
+    const equippedCardId =
+      wallet.equippedCardId && ownedCards.includes(wallet.equippedCardId)
+        ? wallet.equippedCardId
+        : DEFAULT_CARD_ID;
     const ownedCues = Array.from(new Set(["basic", ...(wallet.ownedCues || [])]));
     const equippedCueId = ownedCues.includes(wallet.equippedCueId)
       ? wallet.equippedCueId
@@ -199,6 +208,8 @@ export default function App() {
       equippedFrameId: wallet.equippedFrameId ?? null,
       ownedDiscs: wallet.ownedDiscs || [],
       equippedDiscId: wallet.equippedDiscId ?? null,
+      ownedCards,
+      equippedCardId,
       ownedCues,
       equippedCueId,
     });
@@ -462,7 +473,7 @@ export default function App() {
     } catch {}
   };
 
-  const syncPurchaseServer = async (kind: "frame" | "disc" | "cue", itemId: string) => {
+  const syncPurchaseServer = async (kind: "frame" | "disc" | "card" | "cue", itemId: string) => {
     if (!canSyncDb()) return;
     try {
       const res = await fetch("/api/miniapp/purchase", {
@@ -485,7 +496,7 @@ export default function App() {
     } catch {}
   };
 
-  const syncEquipServer = async (kind: "frame" | "disc" | "cue" | "theme", itemId: string | null) => {
+  const syncEquipServer = async (kind: "frame" | "disc" | "card" | "cue" | "theme", itemId: string | null) => {
     if (!canSyncDb()) return;
     try {
       const res = await fetch("/api/miniapp/equip", {
@@ -631,6 +642,30 @@ export default function App() {
     void syncEquipServer("disc", discId);
   };
 
+  const handleBuyCard = (card: ShopCardItem): boolean => {
+    if (card.id === DEFAULT_CARD_ID || shopState.ownedCards.includes(card.id)) return true;
+    if (!isInfinite && shopState.coins < card.price) return false;
+    setShopState((prev) => ({
+      ...prev,
+      coins: isInfinite ? prev.coins : prev.coins - card.price,
+      ownedCards: prev.ownedCards.includes(card.id)
+        ? prev.ownedCards
+        : [...prev.ownedCards, card.id],
+      equippedCardId: card.id,
+    }));
+    void syncPurchaseServer("card", card.id);
+    return true;
+  };
+
+  const handleEquipCard = (cardId: string) => {
+    const safeCardId =
+      cardId === DEFAULT_CARD_ID || isInfinite || shopState.ownedCards.includes(cardId)
+        ? cardId
+        : DEFAULT_CARD_ID;
+    setShopState((prev) => ({ ...prev, equippedCardId: safeCardId }));
+    void syncEquipServer("card", safeCardId);
+  };
+
   const handleBuyCue = (cue: PoolCueSpec): boolean => {
     if (cue.id === "basic" || shopState.ownedCues.includes(cue.id)) return true;
     if (!isInfinite && shopState.coins < cue.price) return false;
@@ -739,6 +774,9 @@ export default function App() {
     ? { ...(tgUser || {}), photo_url: customAvatar }
     : tgUser;
 
+  const effectiveOwnedCards = isInfinite
+    ? ALL_CARD_IDS
+    : Array.from(new Set([DEFAULT_CARD_ID, ...(shopState.ownedCards || [])]));
   const effectiveOwnedCues = isInfinite
     ? ALL_CUE_IDS
     : Array.from(new Set(["basic", ...(shopState.ownedCues || [])]));
@@ -748,9 +786,10 @@ export default function App() {
         isInfinite: true,
         ownedFrames: ALL_FRAME_IDS,
         ownedDiscs: ALL_DISC_IDS,
+        ownedCards: ALL_CARD_IDS,
         ownedCues: ALL_CUE_IDS,
       }
-    : { ...shopState, ownedCues: effectiveOwnedCues };
+    : { ...shopState, ownedCards: effectiveOwnedCards, ownedCues: effectiveOwnedCues };
 
   const localTotalWins = Object.values(localWins).reduce((sum, n) => sum + (n || 0), 0);
   const localSelectedWins =
@@ -795,6 +834,7 @@ export default function App() {
   const ownedItemsCount =
     effectiveShopState.ownedFrames.length +
     effectiveShopState.ownedDiscs.length +
+    effectiveOwnedCards.filter((id) => id !== DEFAULT_CARD_ID).length +
     effectiveOwnedCues.filter((id) => id !== "basic").length;
   const activeGame = activeGameId ? MINI_GAMES.find((g) => g.id === activeGameId) || null : null;
 
@@ -818,6 +858,7 @@ export default function App() {
             botPhotoUrl={bootstrap.botPhotoUrl}
             equippedFrameId={effectiveShopState.equippedFrameId}
             equippedDiscId={effectiveShopState.equippedDiscId}
+            equippedCardId={effectiveShopState.equippedCardId || DEFAULT_CARD_ID}
             customBanner={customBanner}
             chatPrivacy={chatPrivacy}
             poolProfile={poolProfile}
@@ -926,6 +967,8 @@ export default function App() {
                 onEquipFrame={handleEquipFrame}
                 onBuyDisc={handleBuyDisc}
                 onEquipDisc={handleEquipDisc}
+                onBuyCard={handleBuyCard}
+                onEquipCard={handleEquipCard}
                 onBuyCue={handleBuyCue}
                 onEquipCue={handleEquipCue}
                 onOpenBuyCoins={() => setBuyCoinsOpen(true)}
@@ -962,6 +1005,7 @@ export default function App() {
         poolProfile={poolProfile}
         onEquipFrame={handleEquipFrame}
         onEquipDisc={handleEquipDisc}
+        onEquipCard={handleEquipCard}
         onChangePoolItems={handleEquipPoolItems}
         onClose={() => setSheet(null)}
         onToast={showToast}
