@@ -12,7 +12,6 @@ const COVER_SPECS = {
   darts: { title: "السهام", fontSize: 92 },
   chips: { title: "شيبس", fontSize: 98 },
   snowball: { title: "كرة ثلج", fontSize: 82 },
-  gravity: { title: "الجاذبية", fontSize: 84 },
   connect4: { title: "كونكت فور", fontSize: 74 },
   dots: { title: "نقاط ومربعات", fontSize: 64 },
   wordguess: { title: "خمن الكلمة", fontSize: 70 },
@@ -20,6 +19,9 @@ const COVER_SPECS = {
   memory: { title: "تطابق البطاقات", fontSize: 60 },
   find: { title: "المتشابه", fontSize: 84 },
   numberguess: { title: "خمن الرقم", fontSize: 72 },
+  ultimatexo: { title: "إكس أو المطورة", fontSize: 56 },
+  battleship: { title: "معركة السفن", fontSize: 64 },
+  stacktower: { title: "برج التوازن", fontSize: 64 },
 };
 
 const pngCache = new Map();
@@ -68,10 +70,6 @@ function renderBadgeIcon(gameId) {
         <circle cx="-10" cy="-2" r="5" fill="#bae6fd" />
         <circle cx="13" cy="-10" r="9" fill="#e0f2fe" stroke="#141821" stroke-width="3" />
       `;
-    case "gravity":
-      return `
-        <path d="M4,-24 L-14,3 L-1,3 L-7,24 L15,-5 L2,-5 Z" fill="#176bff" stroke="#141821" stroke-width="3" stroke-linejoin="round" />
-      `;
     case "connect4":
       return `
         <rect x="-23" y="-19" width="46" height="38" rx="8" fill="#176bff" stroke="#141821" stroke-width="3.5" />
@@ -113,6 +111,27 @@ function renderBadgeIcon(gameId) {
     case "numberguess":
       return `
         <text x="0" y="13" text-anchor="middle" fill="#141821" font-family="DejaVu Sans, Arial, sans-serif" font-size="38" font-weight="900">?</text>
+      `;
+    case "ultimatexo":
+      return `
+        <path d="M-22,-10 H22 M-22,10 H22 M-10,-22 V22 M10,-22 V22" stroke="#141821" stroke-width="3.5" stroke-linecap="round" />
+        <path d="M-20,-20 L-13,-13 M-13,-20 L-20,-13" stroke="#ff2e4c" stroke-width="3.5" stroke-linecap="round" />
+        <circle cx="0" cy="0" r="5" fill="none" stroke="#176bff" stroke-width="3.5" />
+        <path d="M13,13 L20,20 M20,13 L13,20" stroke="#ff2e4c" stroke-width="3.5" stroke-linecap="round" />
+      `;
+    case "battleship":
+      return `
+        <path d="M-24,6 L24,6 L17,18 L-17,18 Z" fill="#1e293b" stroke="#141821" stroke-width="3" stroke-linejoin="round" />
+        <rect x="-12" y="-6" width="20" height="12" rx="3" fill="#64748b" stroke="#141821" stroke-width="2.5" />
+        <rect x="-5" y="-14" width="7" height="8" rx="2" fill="#ff2e4c" stroke="#141821" stroke-width="2.5" />
+        <line x1="6" y1="0" x2="21" y2="-4" stroke="#141821" stroke-width="3.5" stroke-linecap="round" />
+      `;
+    case "stacktower":
+      return `
+        <rect x="-22" y="10" width="44" height="10" rx="3" fill="#176bff" stroke="#141821" stroke-width="2.5" />
+        <rect x="-18" y="-2" width="36" height="11" rx="3" fill="#2ac72b" stroke="#141821" stroke-width="2.5" />
+        <rect x="-13" y="-14" width="26" height="11" rx="3" fill="#ff2e4c" stroke="#141821" stroke-width="2.5" />
+        <rect x="-8" y="-24" width="16" height="9" rx="3" fill="#ffd22b" stroke="#141821" stroke-width="2.5" />
       `;
     default: // uno fallback
       return `
@@ -233,20 +252,6 @@ function renderScreenArtwork(gameId) {
         <polygon points="236,80 242,96 258,102 242,108 236,124 230,108 214,102 230,96" fill="#176bff" />
         <polygon points="496,86 501,99 514,104 501,109 496,122 491,109 478,104 491,99" fill="#ffffff" stroke="#141821" stroke-width="2" />
       `;
-    case "gravity":
-      return `
-        <rect x="34" y="34" width="532" height="316" rx="22" fill="#e8f5ff" />
-        <!-- Diagonal stacked ledges -->
-        <rect x="66" y="254" width="160" height="30" rx="12" fill="#2ac72b" stroke="#141821" stroke-width="6" />
-        <rect x="218" y="182" width="165" height="30" rx="12" fill="#ffd22b" stroke="#141821" stroke-width="6" />
-        <rect x="366" y="110" width="165" height="30" rx="12" fill="#ff2e4c" stroke="#141821" stroke-width="6" />
-        <!-- Runner orb + upward lightning boost -->
-        <circle cx="146" cy="212" r="34" fill="#176bff" stroke="#141821" stroke-width="6" />
-        <circle cx="136" cy="200" r="10" fill="#93c5fd" />
-        <circle cx="300" cy="140" r="32" fill="#ff2e4c" stroke="#141821" stroke-width="6" />
-        <circle cx="290" cy="128" r="9" fill="#fda4af" />
-        <path d="M460 54 L436 92 L456 92 L446 130 L476 86 L456 86 Z" fill="#ffd22b" stroke="#141821" stroke-width="4" stroke-linejoin="round" />
-      `;
     case "connect4":
       return `
         <g transform="translate(86 52)">
@@ -351,6 +356,89 @@ function renderScreenArtwork(gameId) {
           <text x="0" y="34" text-anchor="middle" fill="#176bff" stroke="#141821" stroke-width="10" paint-order="stroke fill" font-family="DejaVu Sans, Arial, sans-serif" font-size="112" font-weight="900">42</text>
           <polygon points="-108,-68 -88,-34 -128,-34" fill="#2ac72b" stroke="#141821" stroke-width="4" stroke-linejoin="round" />
           <polygon points="108,68 88,34 128,34" fill="#ff2e4c" stroke="#141821" stroke-width="4" stroke-linejoin="round" />
+        </g>
+      `;
+    case "ultimatexo":
+      return `
+        <rect x="28" y="28" width="544" height="328" fill="#172033" />
+        <g transform="translate(158 52)">
+          <rect x="0" y="0" width="284" height="284" rx="22" fill="#0f172a" stroke="#ffd22b" stroke-width="7" />
+          <path d="M95,12 V272 M189,12 V272 M12,95 H272 M12,189 H272" stroke="#f8fafc" stroke-width="7" stroke-linecap="round" />
+          <!-- Mini board 0,0 won by X -->
+          <rect x="12" y="12" width="76" height="76" rx="12" fill="#ff2e4c" fill-opacity="0.28" stroke="#ff2e4c" stroke-width="3" />
+          <path d="M29,29 L71,71 M71,29 L29,71" stroke="#ff4d67" stroke-width="11" stroke-linecap="round" />
+          <!-- Center mini board active -->
+          <rect x="103" y="103" width="78" height="78" rx="12" fill="#ffd22b" fill-opacity="0.18" stroke="#ffd22b" stroke-width="4" />
+          <path d="M129,110 V174 M155,110 V174 M110,129 H174 M110,155 H174" stroke="#94a3b8" stroke-width="2.5" />
+          <circle cx="142" cy="142" r="9" fill="none" stroke="#38bdf8" stroke-width="4" />
+          <!-- Bottom-right won by O -->
+          <rect x="196" y="196" width="76" height="76" rx="12" fill="#176bff" fill-opacity="0.28" stroke="#38bdf8" stroke-width="3" />
+          <circle cx="234" cy="234" r="22" fill="none" stroke="#38bdf8" stroke-width="11" />
+          <!-- Top-right mini marks -->
+          <path d="M210,28 L226,44 M226,28 L210,44" stroke="#ff4d67" stroke-width="5" stroke-linecap="round" />
+          <circle cx="252" cy="64" r="9" fill="none" stroke="#38bdf8" stroke-width="4" />
+          <!-- Bottom-left won by X -->
+          <rect x="12" y="196" width="76" height="76" rx="12" fill="#ff2e4c" fill-opacity="0.22" stroke="#ff2e4c" stroke-width="3" />
+          <path d="M29,213 L71,255 M71,213 L29,255" stroke="#ff4d67" stroke-width="11" stroke-linecap="round" />
+        </g>
+      `;
+    case "battleship":
+      return `
+        <rect x="28" y="28" width="544" height="328" fill="#0b2844" />
+        <!-- Radar circles -->
+        <circle cx="300" cy="192" r="140" fill="none" stroke="#22d3ee" stroke-opacity="0.28" stroke-width="3" />
+        <circle cx="300" cy="192" r="90" fill="none" stroke="#22d3ee" stroke-opacity="0.34" stroke-width="3" />
+        <line x1="80" y1="192" x2="520" y2="192" stroke="#22d3ee" stroke-opacity="0.2" stroke-width="2" />
+        <line x1="300" y1="40" x2="300" y2="344" stroke="#22d3ee" stroke-opacity="0.2" stroke-width="2" />
+        <!-- Grid squares -->
+        <g opacity="0.22" stroke="#7dd3fc" stroke-width="2">
+          <path d="M110,72 H490 M110,132 H490 M110,252 H490 M110,312 H490 M170,40 V344 M230,40 V344 M370,40 V344 M430,40 V344" />
+        </g>
+        <!-- Stylized warship hull -->
+        <g transform="translate(270 198) rotate(-8)">
+          <rect x="-132" y="-34" width="264" height="68" rx="34" fill="#334155" stroke="#141821" stroke-width="7" />
+          <rect x="-86" y="-22" width="142" height="44" rx="14" fill="#64748b" stroke="#141821" stroke-width="5" />
+          <circle cx="-40" cy="0" r="16" fill="#ff2e4c" stroke="#141821" stroke-width="4" />
+          <circle cx="18" cy="0" r="16" fill="#ffd22b" stroke="#141821" stroke-width="4" />
+          <rect x="70" y="-12" width="34" height="24" rx="8" fill="#cbd5e1" stroke="#141821" stroke-width="4" />
+        </g>
+        <!-- Hit explosion badge -->
+        <g transform="translate(232 184)">
+          <polygon points="0,-34 9,-11 33,-14 16,4 28,27 4,17 -14,32 -12,7 -35,-2 -10,-12" fill="#ffd22b" stroke="#141821" stroke-width="4" stroke-linejoin="round" />
+          <circle cx="0" cy="2" r="12" fill="#ff2e4c" />
+        </g>
+        <!-- Water miss ripple -->
+        <circle cx="438" cy="118" r="22" fill="none" stroke="#e0f2fe" stroke-width="6" />
+        <circle cx="438" cy="118" r="7" fill="#ffffff" />
+      `;
+    case "stacktower":
+      return `
+        <defs>
+          <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#1e1b4b" />
+            <stop offset="55%" stop-color="#7c3aed" />
+            <stop offset="100%" stop-color="#fb7185" />
+          </linearGradient>
+        </defs>
+        <rect x="28" y="28" width="544" height="328" fill="url(#skyGrad)" />
+        <!-- Stars -->
+        <circle cx="96" cy="78" r="4" fill="#fff" opacity="0.8" />
+        <circle cx="486" cy="88" r="5" fill="#fff" opacity="0.9" />
+        <circle cx="412" cy="64" r="3" fill="#fff" opacity="0.7" />
+        <circle cx="164" cy="118" r="3" fill="#fff" opacity="0.7" />
+        <!-- Stacked colorful beveled blocks -->
+        <g stroke="#141821" stroke-width="6" stroke-linejoin="round">
+          <rect x="136" y="294" width="328" height="44" rx="12" fill="#176bff" />
+          <rect x="158" y="250" width="284" height="44" rx="12" fill="#06b6d4" />
+          <rect x="184" y="206" width="232" height="44" rx="12" fill="#2ac72b" />
+          <rect x="206" y="162" width="188" height="44" rx="12" fill="#ffd22b" />
+          <rect x="228" y="118" width="144" height="44" rx="12" fill="#ff2e4c" />
+          <!-- Moving top block -->
+          <rect x="160" y="64" width="144" height="40" rx="12" fill="#fb923c" />
+        </g>
+        <!-- Falling trimmed slice -->
+        <g transform="translate(418 142) rotate(22)">
+          <rect x="-24" y="-18" width="48" height="36" rx="8" fill="#ff2e4c" stroke="#141821" stroke-width="5" />
         </g>
       `;
     default: // UNO fallback artwork

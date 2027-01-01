@@ -10,7 +10,6 @@ const VALID_GAME_IDS = new Set([
   "darts",
   "chips",
   "snowball",
-  "gravity",
   "connect4",
   "dots",
   "wordguess",
@@ -19,11 +18,13 @@ const VALID_GAME_IDS = new Set([
   "find",
   "numberguess",
   "uno",
+  "ultimatexo",
+  "battleship",
+  "stacktower",
 ]);
 
 const GAME_DEFAULT_MAX_PLAYERS = {
   wordguess: 8,
-  gravity: 4,
   dots: 4,
   memory: 4,
   uno: 4,

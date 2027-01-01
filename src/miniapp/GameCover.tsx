@@ -4,13 +4,15 @@ import connect4Cover from "../assets/images/covers/connect4.png";
 import dartsCover from "../assets/images/covers/darts.png";
 import dotsCover from "../assets/images/covers/dots.png";
 import findCover from "../assets/images/covers/find.png";
-import gravityCover from "../assets/images/covers/gravity.png";
 import memoryCover from "../assets/images/covers/memory.png";
 import numberguessCover from "../assets/images/covers/numberguess.png";
 import numbersortCover from "../assets/images/covers/numbersort.png";
 import poolCover from "../assets/images/covers/pool.png";
 import snowballCover from "../assets/images/covers/snowball.png";
 import wordguessCover from "../assets/images/covers/wordguess.png";
+import ultimatexoCover from "../assets/images/covers/ultimatexo.png";
+import battleshipCover from "../assets/images/covers/battleship.png";
+import stacktowerCover from "../assets/images/covers/stacktower.png";
 import unoCover from "../assets/images/uno_cover.jpg";
 import type { MiniGameId } from "./gamesRegistry";
 
@@ -25,7 +27,6 @@ const COVER_MAP: Record<MiniGameId, { src: string; alt: string }> = {
   darts: { src: dartsCover, alt: "السهام" },
   chips: { src: chipsCover, alt: "شيبس" },
   snowball: { src: snowballCover, alt: "كرة ثلج" },
-  gravity: { src: gravityCover, alt: "تسلق الجاذبية" },
   connect4: { src: connect4Cover, alt: "كونكت فور" },
   dots: { src: dotsCover, alt: "نقاط ومربعات" },
   wordguess: { src: wordguessCover, alt: "خمن الكلمة" },
@@ -33,6 +34,9 @@ const COVER_MAP: Record<MiniGameId, { src: string; alt: string }> = {
   memory: { src: memoryCover, alt: "تطابق البطاقات" },
   find: { src: findCover, alt: "المتشابه" },
   numberguess: { src: numberguessCover, alt: "خمن الرقم" },
+  ultimatexo: { src: ultimatexoCover, alt: "إكس أو المطورة" },
+  battleship: { src: battleshipCover, alt: "معركة السفن" },
+  stacktower: { src: stacktowerCover, alt: "برج التوازن" },
 };
 
 export function GameCover({ gameId }: GameCoverProps) {

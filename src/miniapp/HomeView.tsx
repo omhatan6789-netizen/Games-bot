@@ -10,6 +10,7 @@ import { GameCover } from "./GameCover";
 import { MINI_GAMES, type MiniGameId } from "./gamesRegistry";
 import { BRAND_NAME, type TranslationDict } from "./i18n";
 import { PlayerAvatar } from "./PlayerAvatar";
+import { PlayerBannerBg } from "./PlayerBannerBg";
 import type { LangCode, SheetKey, TelegramUserInfo } from "./types";
 
 interface HomeViewProps {
@@ -20,6 +21,7 @@ interface HomeViewProps {
   onToggleTheme: () => void;
   user: TelegramUserInfo | null;
   equippedFrameId: string | null;
+  customBanner?: string | null;
   isInfinite?: boolean;
   stats: {
     rank: number | null;
@@ -40,6 +42,7 @@ export function HomeView({
   onToggleTheme,
   user,
   equippedFrameId,
+  customBanner = null,
   isInfinite = false,
   stats,
   onAddBot,
@@ -76,70 +79,128 @@ export function HomeView({
       </header>
 
       {/* Main Profile & CTA Card */}
-      <section className="rounded-3xl border border-violet-200/80 bg-white/95 p-5 shadow-sm dark:border-[#30245c] dark:bg-[#191233]/95 dark:shadow-lg dark:shadow-black/20">
-        <div className="flex items-center gap-4">
-          <PlayerAvatar
-            name={displayName}
-            photoUrl={user?.photo_url}
-            frameId={equippedFrameId}
-            size="lg"
-            targetAvatarPx={54}
-            minFramePx={88}
-            maxFramePx={108}
+      <section
+        className={`relative overflow-hidden rounded-3xl border p-5 shadow-sm transition ${
+          customBanner
+            ? "border-white/20 bg-[#191233] shadow-xl shadow-black/30"
+            : "border-violet-200/80 bg-white/95 dark:border-[#30245c] dark:bg-[#191233]/95 dark:shadow-lg dark:shadow-black/20"
+        }`}
+      >
+        {customBanner && (
+          <PlayerBannerBg
+            src={customBanner}
+            className="opacity-100"
+            overlayClassName="bg-gradient-to-b from-[#0d081c]/35 via-[#0d081c]/48 to-[#0d081c]/75"
           />
+        )}
 
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-xl font-extrabold text-slate-900 dark:text-white">
-              {displayName}
-            </h2>
-            {user?.username && (
-              <p className="mt-0.5 truncate text-xs font-medium text-slate-500 dark:text-violet-300/70">
-                @{user.username}
-              </p>
-            )}
+        <div className="relative z-10">
+          <div className="flex items-center gap-4">
+            <PlayerAvatar
+              name={displayName}
+              photoUrl={user?.photo_url}
+              frameId={equippedFrameId}
+              size="lg"
+              targetAvatarPx={54}
+              minFramePx={88}
+              maxFramePx={108}
+            />
+
+            <div className="min-w-0 flex-1">
+              <h2
+                className={`truncate text-xl font-extrabold ${
+                  customBanner
+                    ? "text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]"
+                    : "text-slate-900 dark:text-white"
+                }`}
+              >
+                {displayName}
+              </h2>
+              {user?.username && (
+                <p
+                  className={`mt-0.5 truncate text-xs font-medium ${
+                    customBanner
+                      ? "text-white/85 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+                      : "text-slate-500 dark:text-violet-300/70"
+                  }`}
+                >
+                  @{user.username}
+                </p>
+              )}
+            </div>
           </div>
+
+          {/* 3-column stat strip */}
+          <div
+            className={`mt-5 grid grid-cols-3 divide-x rounded-2xl py-3.5 rtl:divide-x-reverse ${
+              customBanner
+                ? "divide-white/20 border border-white/15 bg-[#0f0a21]/60 backdrop-blur-md"
+                : "divide-violet-200/70 bg-violet-50/80 dark:divide-[#2e2258] dark:bg-[#120d26]"
+            }`}
+          >
+            <div className="flex flex-col items-center justify-center px-2">
+              <span
+                className={`text-[11px] font-medium ${
+                  customBanner ? "text-white/80" : "text-slate-500 dark:text-violet-200/65"
+                }`}
+              >
+                {t.rank}
+              </span>
+              <span
+                className={`mt-1 text-lg font-extrabold tabular-nums ${
+                  customBanner ? "text-white" : "text-slate-900 dark:text-white"
+                }`}
+              >
+                {stats.rank ? `#${stats.rank}` : "#"}
+              </span>
+            </div>
+
+            <div className="flex flex-col items-center justify-center px-2">
+              <span
+                className={`text-[11px] font-medium ${
+                  customBanner ? "text-white/80" : "text-slate-500 dark:text-violet-200/65"
+                }`}
+              >
+                {t.points}
+              </span>
+              <span
+                className={`mt-1 flex items-center gap-1 text-lg font-extrabold tabular-nums ${
+                  customBanner ? "text-white" : "text-slate-900 dark:text-white"
+                }`}
+              >
+                <Coins className="h-4 w-4 text-amber-400" />
+                {stats.points}
+              </span>
+            </div>
+
+            <div className="flex flex-col items-center justify-center px-2">
+              <span
+                className={`text-[11px] font-medium ${
+                  customBanner ? "text-white/80" : "text-slate-500 dark:text-violet-200/65"
+                }`}
+              >
+                {t.balance}
+              </span>
+              <span
+                className={`mt-1 flex items-center gap-1 text-lg font-extrabold tabular-nums ${
+                  customBanner ? "text-white" : "text-slate-900 dark:text-white"
+                }`}
+              >
+                <Coins className="h-4 w-4 text-violet-400" />
+                {isInfinite ? "♾️" : stats.balance}
+              </span>
+            </div>
+          </div>
+
+          {/* Harmonious Primary CTA */}
+          <button
+            type="button"
+            onClick={onAddBot}
+            className="mt-4 flex h-[52px] w-full cursor-pointer items-center justify-center rounded-2xl bg-gradient-to-l from-violet-500 via-purple-500 to-fuchsia-500 px-6 text-base font-extrabold text-white shadow-lg shadow-purple-900/25 transition hover:brightness-110 active:scale-[0.985]"
+          >
+            {t.addBotCta}
+          </button>
         </div>
-
-        {/* 3-column stat strip */}
-        <div className="mt-5 grid grid-cols-3 divide-x divide-violet-200/70 rounded-2xl bg-violet-50/80 py-3.5 dark:divide-[#2e2258] dark:bg-[#120d26] rtl:divide-x-reverse">
-          <div className="flex flex-col items-center justify-center px-2">
-            <span className="text-[11px] font-medium text-slate-500 dark:text-violet-200/65">
-              {t.rank}
-            </span>
-            <span className="mt-1 text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
-              {stats.rank ? `#${stats.rank}` : "#"}
-            </span>
-          </div>
-
-          <div className="flex flex-col items-center justify-center px-2">
-            <span className="text-[11px] font-medium text-slate-500 dark:text-violet-200/65">
-              {t.points}
-            </span>
-            <span className="mt-1 flex items-center gap-1 text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
-              <Coins className="h-4 w-4 text-amber-400" />
-              {stats.points}
-            </span>
-          </div>
-
-          <div className="flex flex-col items-center justify-center px-2">
-            <span className="text-[11px] font-medium text-slate-500 dark:text-violet-200/65">
-              {t.balance}
-            </span>
-            <span className="mt-1 flex items-center gap-1 text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
-              <Coins className="h-4 w-4 text-violet-400" />
-              {isInfinite ? "♾️" : stats.balance}
-            </span>
-          </div>
-        </div>
-
-        {/* Harmonious Primary CTA */}
-        <button
-          type="button"
-          onClick={onAddBot}
-          className="mt-4 flex h-[52px] w-full cursor-pointer items-center justify-center rounded-2xl bg-gradient-to-l from-violet-500 via-purple-500 to-fuchsia-500 px-6 text-base font-extrabold text-white shadow-lg shadow-purple-900/25 transition hover:brightness-110 active:scale-[0.985]"
-        >
-          {t.addBotCta}
-        </button>
       </section>
 
       {/* Developer Card */}

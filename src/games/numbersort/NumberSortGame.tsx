@@ -112,8 +112,13 @@ export function NumberSortGame({
         const d = pkt.stream.payload as { correct?: number } | null;
         if (typeof d?.correct === "number") setBotProgress(d.correct);
       } else if (pkt.type === "event" && pkt.event.kind === "win") {
-        setBotProgress(goal);
-        setResult({ won: false, reason: `أنهى ${oppName} الترتيب أولًا!` });
+        const iWon = pkt.event.fromSlot === online.mySlot;
+        if (iWon) {
+          setResult({ won: true, reason: "أنهيت الترتيب أولًا!" });
+        } else {
+          setBotProgress(goal);
+          setResult({ won: false, reason: `أنهى ${oppName} الترتيب أولًا!` });
+        }
       }
     });
   }, [isOnline, online, oppName, goal, reset]);
@@ -127,7 +132,7 @@ export function NumberSortGame({
   }, [isOnline, online.status, online.winnerSlot, online.winReason, online.mySlot, result, oppName]);
 
   const handleTileClick = (idx: number) => {
-    if (result) return;
+    if (result || online.isSpectator) return;
     const empty = board.indexOf(0);
     const nbs = getNeighbors(empty, size);
     if (!nbs.includes(idx)) return;

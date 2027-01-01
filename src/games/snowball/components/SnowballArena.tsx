@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { PlayerAvatar } from '../../../miniapp/PlayerAvatar';
+import { PlayerBannerBg } from '../../../miniapp/PlayerBannerBg';
 import {
   BODY_DAMAGE,
   BODY_HALF_WIDTH,
@@ -39,8 +40,12 @@ interface SnowballArenaProps {
   playerName: string;
   playerAvatar?: string | null;
   playerFrameId?: string | null;
+  playerBanner?: string | null;
   botName?: string;
   botAvatar?: string | null;
+  botFrameId?: string | null;
+  botBanner?: string | null;
+  botIsBot?: boolean;
   onlineSnapshot?: OnlineRoomSnapshot;
   onlineClient?: OnlineGameClient;
   latestOnlineShot?: { seq: number; outcome: OnlineShotOutcome } | null;
@@ -140,8 +145,12 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
   playerName,
   playerAvatar,
   playerFrameId,
+  playerBanner = null,
   botName = 'البوت',
   botAvatar,
+  botFrameId = null,
+  botBanner = null,
+  botIsBot = true,
   onlineSnapshot,
   onlineClient,
   latestOnlineShot,
@@ -1574,78 +1583,117 @@ export const SnowballArena: React.FC<SnowballArenaProps> = ({
         />
       )}
 
-      {/* Compact Top Health Bars HUD with real Telegram avatars */}
-      <div className="pointer-events-none absolute top-3 left-2.5 right-2.5 z-20 flex items-start justify-between gap-2.5" dir="ltr">
-        {/* P1 Red Bar (Left) */}
-        <div className="flex min-w-0 flex-1 max-w-[46%] flex-col">
-          <div className="flex items-center">
-            <div
-              className={`relative z-10 flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border-[2.5px] border-[#0b0e14] bg-[#f13a3a] shadow-md transition-transform ${
-                turnUi === 'p1' && phaseUi === 'AIM' ? 'scale-105 ring-2 ring-white/80' : ''
-              }`}
-            >
-              {playerAvatar ? (
-                <PlayerAvatar name={p1Label} photoUrl={playerAvatar} frameId={playerFrameId} size="sm" className="!h-full !w-full !rounded-none" />
-              ) : (
+      {/* Compact Top Player Banner Cards with Avatar Frame + Banner BG + HP Bar */}
+      <div
+        className="pointer-events-none absolute top-2.5 left-2 right-2 z-20 flex items-center justify-between gap-2"
+        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+        dir="ltr"
+      >
+        {/* P1 Red Card (Slot 0 — Left) */}
+        <div
+          className={`relative flex min-w-0 flex-1 max-w-[48%] items-center gap-2 overflow-hidden rounded-2xl border-[2px] px-2 py-1.5 shadow-[0_4px_12px_rgba(0,0,0,0.32)] transition-all ${
+            turnUi === 'p1' && phaseUi === 'AIM'
+              ? 'border-[#ff6b6b] ring-2 ring-[#f13a3a]/50'
+              : 'border-[#0b0e14]/80'
+          } ${playerBanner ? 'bg-[#1a0f08]/40' : 'bg-[#0b1322]/72 backdrop-blur-sm'}`}
+        >
+          {playerBanner && (
+            <PlayerBannerBg
+              src={playerBanner}
+              className="opacity-100"
+              overlayClassName="bg-[#0e1018]/48"
+            />
+          )}
+          <div className="relative z-10 shrink-0">
+            {playerAvatar || playerFrameId ? (
+              <PlayerAvatar
+                name={p1Label}
+                photoUrl={playerAvatar}
+                frameId={playerFrameId}
+                size="sm"
+                className="ring-2 ring-[#f13a3a]/85 shadow"
+              />
+            ) : (
+              <div className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#0b0e14] bg-[#f13a3a] shadow">
                 <MiniAvatarIcon color="#f13a3a" />
-              )}
-            </div>
-            <div className="relative -ml-1.5 flex-1 h-4.5 rounded-r-full border-[2.5px] border-[#0b0e14] bg-[#2a3340] overflow-hidden shadow-md">
-              <div
-                className="h-full bg-[#f13a3a] transition-all duration-300 ease-out relative"
-                style={{ width: `${(p1HpUi / MAX_HP) * 100}%` }}
-              >
-                <div className="absolute inset-x-0 bottom-0 h-1 bg-[#c92424]" />
               </div>
-              {p1HpUi <= 0 && (
-                <div className="absolute inset-0 flex items-center justify-center text-[#ff3b4e] font-black text-base drop-shadow-[0_1px_1px_#000]">
-                  ✕
-                </div>
-              )}
+            )}
+          </div>
+          <div className="relative z-10 flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex items-center justify-between gap-1">
+              <span
+                className="min-w-0 truncate text-[11px] font-black leading-none text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+                dir="rtl"
+              >
+                {p1Label}
+              </span>
+              <span className="shrink-0 text-[9px] font-black leading-none text-white/95 tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                {Math.max(0, p1HpUi)}
+              </span>
+            </div>
+            <div className="relative h-2.5 w-full overflow-hidden rounded-full border-[1.5px] border-[#0b0e14] bg-[#2a3340]/90">
+              <div
+                className="relative h-full bg-[#f13a3a] transition-all duration-300 ease-out"
+                style={{ width: `${(Math.max(0, p1HpUi) / MAX_HP) * 100}%` }}
+              >
+                <div className="absolute inset-x-0 bottom-0 h-[3px] bg-[#b91c1c]" />
+              </div>
             </div>
           </div>
-          <span
-            className="mt-0.5 max-w-full truncate px-0.5 text-[10px] font-black text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
-            dir="rtl"
-          >
-            {p1Label}
-          </span>
         </div>
 
-        {/* P2 Blue Bar (Right) */}
-        <div className="flex min-w-0 flex-1 max-w-[46%] flex-col items-end">
-          <div className="flex items-center justify-end w-full">
-            <div className="relative -mr-1.5 flex-1 h-4.5 rounded-l-full border-[2.5px] border-[#0b0e14] bg-[#2a3340] overflow-hidden shadow-md">
-              <div
-                className="ml-auto h-full bg-[#2eb6ff] transition-all duration-300 ease-out relative"
-                style={{ width: `${(p2HpUi / MAX_HP) * 100}%` }}
-              >
-                <div className="absolute inset-x-0 bottom-0 h-1 bg-[#1a94d9]" />
-              </div>
-              {p2HpUi <= 0 && (
-                <div className="absolute inset-0 flex items-center justify-center text-[#ff3b4e] font-black text-base drop-shadow-[0_1px_1px_#000]">
-                  ✕
-                </div>
-              )}
-            </div>
-            <div
-              className={`relative z-10 flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border-[2.5px] border-[#0b0e14] bg-[#2eb6ff] shadow-md transition-transform ${
-                turnUi === 'p2' ? 'scale-105 ring-2 ring-white/80' : ''
-              }`}
-            >
-              {botAvatar ? (
-                <PlayerAvatar name={p2Label} photoUrl={botAvatar} isBot size="sm" className="!h-full !w-full !rounded-none" />
-              ) : (
+        {/* P2 Blue Card (Slot 1 — Right) */}
+        <div
+          className={`relative flex min-w-0 flex-1 max-w-[48%] flex-row-reverse items-center gap-2 overflow-hidden rounded-2xl border-[2px] px-2 py-1.5 shadow-[0_4px_12px_rgba(0,0,0,0.32)] transition-all ${
+            turnUi === 'p2' && phaseUi === 'AIM'
+              ? 'border-[#67d4ff] ring-2 ring-[#2eb6ff]/50'
+              : 'border-[#0b0e14]/80'
+          } ${botBanner ? 'bg-[#1a0f08]/40' : 'bg-[#0b1322]/72 backdrop-blur-sm'}`}
+        >
+          {botBanner && (
+            <PlayerBannerBg
+              src={botBanner}
+              className="opacity-100"
+              overlayClassName="bg-[#0e1018]/48"
+            />
+          )}
+          <div className="relative z-10 shrink-0">
+            {botAvatar || botFrameId ? (
+              <PlayerAvatar
+                name={p2Label}
+                photoUrl={botAvatar}
+                frameId={botFrameId}
+                isBot={botIsBot}
+                size="sm"
+                className="ring-2 ring-[#2eb6ff]/85 shadow"
+              />
+            ) : (
+              <div className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#0b0e14] bg-[#2eb6ff] shadow">
                 <MiniAvatarIcon color="#2eb6ff" />
-              )}
+              </div>
+            )}
+          </div>
+          <div className="relative z-10 flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex flex-row-reverse items-center justify-between gap-1">
+              <span
+                className="min-w-0 truncate text-right text-[11px] font-black leading-none text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+                dir="rtl"
+              >
+                {p2Label}
+              </span>
+              <span className="shrink-0 text-[9px] font-black leading-none text-white/95 tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                {Math.max(0, p2HpUi)}
+              </span>
+            </div>
+            <div className="relative h-2.5 w-full overflow-hidden rounded-full border-[1.5px] border-[#0b0e14] bg-[#2a3340]/90">
+              <div
+                className="relative ml-auto h-full bg-[#2eb6ff] transition-all duration-300 ease-out"
+                style={{ width: `${(Math.max(0, p2HpUi) / MAX_HP) * 100}%` }}
+              >
+                <div className="absolute inset-x-0 bottom-0 h-[3px] bg-[#1a94d9]" />
+              </div>
             </div>
           </div>
-          <span
-            className="mt-0.5 max-w-full truncate px-0.5 text-[10px] font-black text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
-            dir="rtl"
-          >
-            {p2Label}
-          </span>
         </div>
       </div>
 

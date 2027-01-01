@@ -213,8 +213,10 @@ function WildColorPicker({
 }) {
   const [pickedColor, setPickedColor] = useState<UnoColor | null>(null);
   const timerRef = useRef<number | null>(null);
+  const openedAtRef = useRef<number>(Date.now());
 
   useEffect(() => {
+    openedAtRef.current = Date.now();
     return () => {
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
@@ -240,7 +242,9 @@ function WildColorPicker({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px]"
       onClick={() => {
-        if (pickedColor === null) onCancel();
+        if (pickedColor === null && Date.now() - openedAtRef.current > 350) {
+          onCancel();
+        }
       }}
     >
       <div
@@ -1115,22 +1119,25 @@ export function UnoGame({
       if (e.pointerId !== dragState.pointerId) return;
       const dx = e.clientX - dragState.startX;
       const dy = e.clientY - dragState.startY;
-      const moved = dragState.moved || Math.hypot(dx, dy) > 9;
+      const moved = dragState.moved || Math.hypot(dx, dy) > 14;
       setDragState((prev) => (prev ? { ...prev, dx, dy, moved } : null));
     };
 
     const onUp = (e: PointerEvent) => {
       if (e.pointerId !== dragState.pointerId) return;
       const card = myHandRaw.find((c) => c.id === dragState.cardId);
+      const dx = e.clientX - dragState.startX;
       const dy = e.clientY - dragState.startY;
-      const wasDragged = dragState.moved || Math.hypot(e.clientX - dragState.startX, dy) > 9;
+      const dist = Math.hypot(dx, dy);
+      const isAlreadySelected = selectedCardId === card?.id;
+      const wasDragged = dragState.moved || dist > 14;
       setDragState(null);
 
       if (!card) return;
 
       if (wasDragged) {
         // Released upward enough toward center discard pile -> play immediately!
-        if (dy < -52) {
+        if (dy < -52 || (isAlreadySelected && dist < 30)) {
           attemptPlayCard(card);
         } else {
           // Released back near hand -> keep it selected & popped up for easy 2nd tap.
@@ -1140,7 +1147,7 @@ export function UnoGame({
       }
 
       // Clean tap: 1st tap selects & pops card up, 2nd tap on the same card plays it!
-      if (selectedCardId === card.id) {
+      if (isAlreadySelected) {
         attemptPlayCard(card);
       } else {
         setSelectedCardId(card.id);

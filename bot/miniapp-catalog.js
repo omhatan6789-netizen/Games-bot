@@ -31,7 +31,6 @@ export const VALID_GAME_IDS = new Set([
   "darts",
   "chips",
   "snowball",
-  "gravity",
   "connect4",
   "dots",
   "wordguess",
@@ -40,6 +39,9 @@ export const VALID_GAME_IDS = new Set([
   "find",
   "numberguess",
   "uno",
+  "ultimatexo",
+  "battleship",
+  "stacktower",
 ]);
 
 export function isValidMiniGameId(gameId) {

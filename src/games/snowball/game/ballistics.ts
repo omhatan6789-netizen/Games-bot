@@ -15,9 +15,9 @@ export const BODY_HALF_WIDTH = 21;
 export const BODY_OFFSET_Y = -32;
 export const SHOULDER_OFFSET_Y = -48;
 
-export const MAX_HP = 100;
-export const BODY_DAMAGE = 25;
-export const HEADSHOT_DAMAGE = 50;
+export const MAX_HP = 120;
+export const BODY_DAMAGE = 20;     // 6 body hits to KO
+export const HEADSHOT_DAMAGE = 40; // 3 headshots to KO
 
 export interface TerrainPoint {
   x: number;

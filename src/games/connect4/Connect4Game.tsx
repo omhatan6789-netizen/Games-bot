@@ -534,13 +534,15 @@ export function Connect4Game({
         return;
       }
       if (pkt.type === "event" && pkt.event.kind === "drop") {
+        if (!pkt.isReplay && !online.isSpectator && pkt.event.fromSlot === online.mySlot) return;
         const payload = pkt.event.payload as { col?: number } | null;
         const col = payload?.col;
         if (typeof col !== "number" || col < 0 || col >= C) return;
+        const piece: 1 | 2 = pkt.event.fromSlot === online.mySlot ? 1 : 2;
         if (pkt.isReplay) {
-          finalizeDropRef.current(col, pkt.event.fromSlot === online.mySlot ? 1 : 2);
+          finalizeDropRef.current(col, piece);
         } else {
-          startDropRef.current(col, 2, true);
+          startDropRef.current(col, piece, true);
         }
       }
     });

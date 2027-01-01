@@ -889,6 +889,7 @@ export default function App() {
                 onToggleTheme={handleToggleTheme}
                 user={effectiveUser}
                 equippedFrameId={effectiveShopState.equippedFrameId}
+                customBanner={customBanner}
                 isInfinite={isInfinite}
                 stats={{
                   rank: myRank,

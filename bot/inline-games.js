@@ -11,7 +11,6 @@ export const MINIAPP_INLINE_GAMES = [
   { id: "darts", title: "السهام", maxPlayers: 2, mode: "1vs1", queryTerms: ["السهام", "سهام", "رماية", "darts"] },
   { id: "chips", title: "شيبس", maxPlayers: 2, mode: "1vs1", queryTerms: ["شيبس", "بطاطس", "chips"] },
   { id: "snowball", title: "كرة ثلج", maxPlayers: 2, mode: "1vs1", queryTerms: ["كرة ثلج", "ثلج", "snowball"] },
-  { id: "gravity", title: "تسلق الجاذبية", maxPlayers: 4, mode: "ffa", queryTerms: ["جاذبية", "تسلق", "gravity"] },
   { id: "connect4", title: "كونكت فور", maxPlayers: 2, mode: "1vs1", queryTerms: ["كونكت فور", "كونكت", "connect", "connect4"] },
   { id: "dots", title: "نقاط ومربعات", maxPlayers: 4, mode: "ffa", queryTerms: ["نقاط", "مربعات", "dots"] },
   { id: "wordguess", title: "خمن الكلمة", maxPlayers: 8, mode: "ffa", queryTerms: ["خمن الكلمة", "كلمة", "word"] },
@@ -20,6 +19,9 @@ export const MINIAPP_INLINE_GAMES = [
   { id: "find", title: "المتشابه", maxPlayers: 2, mode: "1vs1", queryTerms: ["المتشابه", "متشابه", "find", "spot"] },
   { id: "numberguess", title: "خمن الرقم", maxPlayers: 2, mode: "1vs1", queryTerms: ["خمن الرقم", "رقم", "number"] },
   { id: "uno", title: "أونو", maxPlayers: 4, mode: "ffa", queryTerms: ["اونو", "أونو", "uno", "ورق", "كروت"] },
+  { id: "ultimatexo", title: "إكس أو المطورة", maxPlayers: 2, mode: "1vs1", queryTerms: ["اكس او", "إكس أو", "المطورة", "ultimate", "xo"] },
+  { id: "battleship", title: "معركة السفن", maxPlayers: 2, mode: "1vs1", queryTerms: ["معركة السفن", "سفن", "battleship", "حرب السفن"] },
+  { id: "stacktower", title: "برج التوازن", maxPlayers: 2, mode: "1vs1", queryTerms: ["برج التوازن", "برج", "stack", "tower"] },
 ];
 
 const GAME_BY_ID = new Map(MINIAPP_INLINE_GAMES.map((g) => [g.id, g]));

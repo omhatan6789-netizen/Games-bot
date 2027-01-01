@@ -193,8 +193,8 @@ export function OnlineMatchShell({
               })}
             </div>
           ) : (
-            <div className="flex w-full items-center justify-around gap-4" dir="ltr">
-              <div className="flex flex-col items-center gap-2">
+            <div className="flex w-full items-center justify-around gap-3" dir="ltr">
+              <div className="flex min-w-[128px] flex-col items-center gap-2 p-3">
                 <PlayerAvatar
                   name={playerName}
                   photoUrl={playerAvatar}
@@ -202,14 +202,14 @@ export function OnlineMatchShell({
                   size="lg"
                   className="ring-2 ring-[#d7ab71]/70 shadow-xl"
                 />
-                <span className="max-w-[120px] truncate text-sm font-extrabold text-[#f7ebda]">
+                <span className="max-w-[116px] truncate text-sm font-extrabold text-[#f7ebda]">
                   {playerName}
                 </span>
               </div>
 
               <span className="text-base font-black text-[#d7ab71]">VS</span>
 
-              <div className="flex flex-col items-center gap-2">
+              <div className="flex min-w-[128px] flex-col items-center gap-2 p-3">
                 {online.opponent ? (
                   <PlayerAvatar
                     name={online.opponent.name}
@@ -223,7 +223,7 @@ export function OnlineMatchShell({
                     <Loader2 className="h-7 w-7 animate-spin text-[#e5be79]" />
                   </div>
                 )}
-                <span className="max-w-[120px] truncate text-sm font-extrabold text-[#e5cfa8]">
+                <span className="max-w-[116px] truncate text-sm font-extrabold text-[#e5cfa8]">
                   {online.opponent?.name || "بانتظار صديقك..."}
                 </span>
               </div>

@@ -15,13 +15,15 @@ import { NumberGuessGame } from "../games/casual/NumberGuessGame";
 import { Connect4Game } from "../games/connect4/Connect4Game";
 import { DartsGameWrapper } from "../games/darts/DartsGameWrapper";
 import { DotsAndBoxesGame } from "../games/dots/DotsAndBoxesGame";
-import { GravityGameWrapper } from "../games/gravity/GravityGameWrapper";
 import { NumberSortGame } from "../games/numbersort/NumberSortGame";
 import { PoolGame } from "../games/pool/components/PoolGame";
 import type { BotDifficulty } from "../games/pool/game/poolPhysics";
 import { SnowballGameWrapper } from "../games/snowball/SnowballGameWrapper";
 import { UnoGame } from "../games/uno/UnoGame";
 import { WordGuessGame } from "../games/wordguess/WordGuessGame";
+import { UltimateXoGame } from "../games/ultimatexo/UltimateXoGame";
+import { BattleshipGame } from "../games/battleship/BattleshipGame";
+import { StackTowerGame } from "../games/stacktower/StackTowerGame";
 import { GameCover } from "./GameCover";
 import { GameRewardContext, type SurrenderStage } from "./GameRewardContext";
 import type { PoolProfileState } from "./MyItemsModal";
@@ -273,9 +275,6 @@ export function GameFlow({
           {game.id === "snowball" && (
             <SnowballGameWrapper difficulty={enDiff} {...resolvedCommonProps} />
           )}
-          {game.id === "gravity" && (
-            <GravityGameWrapper difficulty={enDiff} {...resolvedCommonProps} />
-          )}
           {game.id === "connect4" && (
             <Connect4Game
               difficulty={difficulty}
@@ -308,6 +307,15 @@ export function GameFlow({
           )}
           {game.id === "uno" && (
             <UnoGame difficulty={difficulty} {...resolvedCommonProps} />
+          )}
+          {game.id === "ultimatexo" && (
+            <UltimateXoGame difficulty={difficulty} {...resolvedCommonProps} />
+          )}
+          {game.id === "battleship" && (
+            <BattleshipGame difficulty={difficulty} {...resolvedCommonProps} />
+          )}
+          {game.id === "stacktower" && (
+            <StackTowerGame difficulty={difficulty} {...resolvedCommonProps} />
           )}
         </div>
       );

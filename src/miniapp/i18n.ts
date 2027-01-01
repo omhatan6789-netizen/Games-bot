@@ -113,7 +113,7 @@ export const TRANSLATIONS: Record<LangCode, TranslationDict> = {
     giveawaysDesc: "سحوبات شغالة الان في القنوات والمجموعات",
     howToChallenge: "كيف تتحدى صديقك",
     step1Title: "حط 𝒍𝒐𝒌𝒊 ب قروبك",
-    step1Desc: "ويختار المشرف لقبها في المجموعة",
+    step1Desc: "والمشرف يختار لقبه في المجموعة",
     step2Title: "رد على رسالة صديقك",
     step2Desc: "باسم اللعبة او امرها",
     step3Title: "ادخلا المباراة",

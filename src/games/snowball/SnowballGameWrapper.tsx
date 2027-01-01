@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GameEndScreen } from "../../miniapp/GameEndScreen";
+import { useGameReward } from "../../miniapp/GameRewardContext";
 import { useOnlineMatch } from "../../miniapp/OnlineMatchContext";
 import { createSeededRng } from "../../miniapp/seededRng";
 import { SurrenderConfirmModal } from "../../miniapp/SurrenderConfirmModal";
@@ -93,11 +94,29 @@ export function SnowballGameWrapper({
   onExit,
 }: SnowballGameWrapperProps) {
   const online = useOnlineMatch();
+  const { customBanner } = useGameReward();
   const isOnline = online.isOnline;
-  const mySlot: PlayerSlot = online.mySlot === 0 ? "p1" : "p2";
-  const opponentName = isOnline ? online.opponent?.name || botName : botName;
-  const opponentAvatar = isOnline ? online.opponent?.photoUrl || botAvatar : botAvatar;
-  const opponentFrameId = isOnline ? online.opponent?.frameId || null : null;
+  const mySlot: PlayerSlot = online.myIndex === 1 ? "p2" : "p1";
+  const p1Meta = isOnline ? online.players[0] : null;
+  const p2Meta = isOnline ? online.players[1] : null;
+  const opponentMeta = isOnline ? online.opponent : null;
+  const opponentName = isOnline ? opponentMeta?.name || botName : botName;
+  const opponentAvatar = isOnline ? opponentMeta?.photoUrl || botAvatar : botAvatar;
+  const opponentFrameId = isOnline ? opponentMeta?.frameId || null : null;
+
+  const myEffectiveBanner = online.isSpectator
+    ? online.me?.bannerUrl || null
+    : online.me?.bannerUrl || customBanner || null;
+
+  const leftName = isOnline ? p1Meta?.name || (mySlot === "p1" ? playerName : opponentName) : playerName || "انت";
+  const leftAvatar = isOnline ? p1Meta?.photoUrl || (mySlot === "p1" ? playerAvatar : opponentAvatar) : playerAvatar;
+  const leftFrameId = isOnline ? p1Meta?.frameId || (mySlot === "p1" ? playerFrameId : null) : playerFrameId;
+  const leftBanner = isOnline ? p1Meta?.bannerUrl || (mySlot === "p1" ? myEffectiveBanner : null) : customBanner || null;
+
+  const rightName = isOnline ? p2Meta?.name || (mySlot === "p2" ? playerName : opponentName) : botName;
+  const rightAvatar = isOnline ? p2Meta?.photoUrl || (mySlot === "p2" ? playerAvatar : opponentAvatar) : botAvatar;
+  const rightFrameId = isOnline ? p2Meta?.frameId || (mySlot === "p2" ? playerFrameId : null) : null;
+  const rightBanner = isOnline ? p2Meta?.bannerUrl || (mySlot === "p2" ? myEffectiveBanner : null) : null;
 
   const [matchKey, setMatchKey] = useState(0);
   const [result, setResult] = useState<GameResult | null>(null);
@@ -164,13 +183,13 @@ export function SnowballGameWrapper({
         players: {
           p1: {
             slot: "p1",
-            name: online.mySlot === 0 ? playerName : opponentName,
-            connected: (online.mySlot === 0 ? online.me : online.opponent)?.connected ?? true,
+            name: leftName,
+            connected: p1Meta?.connected ?? true,
           },
           p2: {
             slot: "p2",
-            name: online.mySlot === 1 ? playerName : opponentName,
-            connected: (online.mySlot === 1 ? online.me : online.opponent)?.connected ?? true,
+            name: rightName,
+            connected: p2Meta?.connected ?? true,
           },
         },
       };
@@ -181,15 +200,14 @@ export function SnowballGameWrapper({
     online.seed,
     online.turn,
     online.status,
-    online.mySlot,
     online.winnerSlot,
     online.winReason,
-    online.me,
-    online.opponent,
+    p1Meta?.connected,
+    p2Meta?.connected,
     seededSetup,
     mySlot,
-    playerName,
-    opponentName,
+    leftName,
+    rightName,
   ]);
 
   useEffect(() => {
@@ -343,11 +361,15 @@ export function SnowballGameWrapper({
         key={matchKey}
         mode={isOnline ? "online" : "bot"}
         difficulty={difficulty}
-        playerName={playerName || "انت"}
-        playerAvatar={playerAvatar}
-        playerFrameId={playerFrameId}
-        botName={opponentName}
-        botAvatar={opponentAvatar}
+        playerName={leftName}
+        playerAvatar={leftAvatar}
+        playerFrameId={leftFrameId}
+        playerBanner={leftBanner}
+        botName={rightName}
+        botAvatar={rightAvatar}
+        botFrameId={rightFrameId}
+        botBanner={rightBanner}
+        botIsBot={!isOnline}
         onlineSnapshot={isOnline ? onlineSnap : undefined}
         onlineClient={onlineClientAdapter}
         latestOnlineShot={isOnline ? latestOnlineShot : null}

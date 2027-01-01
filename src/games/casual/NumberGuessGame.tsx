@@ -135,9 +135,11 @@ export function NumberGuessGame({
         return;
       }
       if (pkt.type === "event" && pkt.event.kind === "guess") {
+        if (!pkt.isReplay && !online.isSpectator && pkt.event.fromSlot === online.mySlot) return;
         const d = pkt.event.payload as { num?: number } | null;
         if (typeof d?.num === "number") {
-          makeGuessRef.current(d.num, "bot", true);
+          const who = pkt.event.fromSlot === online.mySlot ? "player" : "bot";
+          makeGuessRef.current(d.num, who, true);
         }
       }
     });

@@ -263,7 +263,7 @@ export function GameEndScreen({
       {/* Floating shrunk wooden-framed real final snapshot at top */}
       <div className="relative z-10 flex w-full flex-1 items-center justify-center pb-3">
         {preview && (
-          <div className="loki-wood-board-frame max-h-[42vh] w-[82%] max-w-[320px] overflow-hidden rounded-[18px] p-1.5 shadow-[0_28px_64px_rgba(0,0,0,0.72)] transition-transform duration-500">
+          <div className="loki-wood-board-frame max-h-[42vh] w-fit max-w-[min(82%,320px)] overflow-hidden rounded-[18px] p-1.5 shadow-[0_28px_64px_rgba(0,0,0,0.72)] transition-transform duration-500">
             <div className="overflow-hidden rounded-[12px]">{preview}</div>
           </div>
         )}
