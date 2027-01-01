@@ -521,10 +521,219 @@ function handleStartMatch(ws) {
   broadcastRoomState(room, false);
 }
 
+const BS_SIZE = 10;
+const BS_EXPECTED_FLEET = {
+  carrier: { kind: "carrier", len: 5, thick: 2 },
+  battleship: { kind: "battleship", len: 5, thick: 1 },
+  cruiser: { kind: "cruiser", len: 4, thick: 1 },
+  destroyer: { kind: "destroyer", len: 3, thick: 1 },
+  boat1: { kind: "boat", len: 2, thick: 1 },
+  boat2: { kind: "boat", len: 2, thick: 1 },
+};
+const BS_FLEET_COUNT = Object.keys(BS_EXPECTED_FLEET).length;
+
+function bsShipDims(s) {
+  return s.horizontal ? { rows: s.thick, cols: s.len } : { rows: s.len, cols: s.thick };
+}
+
+function bsShipCells(s) {
+  const { rows, cols } = bsShipDims(s);
+  const cells = [];
+  for (let dr = 0; dr < rows; dr += 1) {
+    for (let dc = 0; dc < cols; dc += 1) {
+      cells.push([s.r + dr, s.c + dc]);
+    }
+  }
+  return cells;
+}
+
+function bsEmptyGrid() {
+  return Array.from({ length: BS_SIZE }, () => Array(BS_SIZE).fill(0));
+}
+
+function bsValidateFleet(raw) {
+  if (!Array.isArray(raw) || raw.length !== BS_FLEET_COUNT) return null;
+  const seenIds = new Set();
+  const occupied = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") return null;
+    const id = String(item.id || "");
+    const spec = BS_EXPECTED_FLEET[id];
+    if (!spec || seenIds.has(id)) return null;
+    const r = Number(item.r);
+    const c = Number(item.c);
+    const horizontal = Boolean(item.horizontal);
+    if (!Number.isInteger(r) || !Number.isInteger(c)) return null;
+    const ship = {
+      id,
+      kind: spec.kind,
+      len: spec.len,
+      thick: spec.thick,
+      r,
+      c,
+      horizontal,
+    };
+    const { rows, cols } = bsShipDims(ship);
+    if (r < 0 || c < 0 || r + rows > BS_SIZE || c + cols > BS_SIZE) return null;
+    for (const [sr, sc] of bsShipCells(ship)) {
+      const k = `${sr},${sc}`;
+      if (occupied.has(k)) return null;
+      occupied.add(k);
+    }
+    seenIds.add(id);
+    out.push(ship);
+  }
+  return out.length === BS_FLEET_COUNT ? out : null;
+}
+
+function bsEnsureState(room) {
+  if (!room.bs) {
+    room.bs = {
+      phase: "setup",
+      fleets: [null, null],
+      shots: [bsEmptyGrid(), bsEmptyGrid()],
+      sunkCount: [0, 0],
+    };
+  }
+  return room.bs;
+}
+
+function bsEmitEventAll(room, fromSlot, kind, payload, nextTurn) {
+  room.seq += 1;
+  room.updatedAt = Date.now();
+  if (typeof nextTurn === "number" && Number.isInteger(nextTurn)) {
+    room.turn = nextTurn;
+  }
+  const eventRecord = {
+    seq: room.seq,
+    fromSlot,
+    kind,
+    payload: payload ?? null,
+    nextTurn: room.turn,
+    serverNow: Date.now(),
+  };
+  room.events.push(eventRecord);
+  if (room.events.length > MAX_EVENTS_PER_ROOM) {
+    room.events.splice(0, room.events.length - MAX_EVENTS_PER_ROOM);
+  }
+  const eventPacket = {
+    type: "match:event",
+    ...eventRecord,
+  };
+  for (let s = 0; s < room.players.length; s += 1) {
+    const p = room.players[s];
+    if (p?.ws) safeSend(p.ws, eventPacket);
+  }
+  broadcastToSpectators(room, eventPacket);
+}
+
+function handleBattleshipMove(room, slot, msg) {
+  if (room.status === "expired") return;
+  const kind = sanitizeString(msg.kind, 48, "");
+  const bs = bsEnsureState(room);
+
+  if (kind === "ready") {
+    if (bs.phase !== "setup") return;
+    if (slot !== 0 && slot !== 1) return;
+    const fleet = bsValidateFleet(msg.payload?.fleet);
+    if (!fleet) return;
+    bs.fleets[slot] = fleet;
+    bsEmitEventAll(room, slot, "bs_ready", { slot }, room.turn);
+
+    if (bs.fleets[0] && bs.fleets[1]) {
+      bs.phase = "battle";
+      room.status = "playing";
+      const starter = room.starterSlot === 1 ? 1 : 0;
+      room.turn = starter;
+      bsEmitEventAll(room, slot, "battle_start", { turn: starter }, starter);
+      broadcastRoomState(room, false);
+    }
+    return;
+  }
+
+  if (kind === "shot") {
+    if (bs.phase !== "battle" || room.status !== "playing") return;
+    if (slot !== room.turn) return;
+    const r = Number(msg.payload?.r);
+    const c = Number(msg.payload?.c);
+    if (!Number.isInteger(r) || !Number.isInteger(c) || r < 0 || r >= BS_SIZE || c < 0 || c >= BS_SIZE) {
+      return;
+    }
+    const opp = slot === 0 ? 1 : 0;
+    const oppFleet = bs.fleets[opp];
+    if (!oppFleet) return;
+    const grid = bs.shots[opp];
+    if (grid[r][c] !== 0) return;
+
+    const hitShip = oppFleet.find((s) =>
+      bsShipCells(s).some(([sr, sc]) => sr === r && sc === c)
+    );
+
+    if (!hitShip) {
+      grid[r][c] = 1;
+      bsEmitEventAll(
+        room,
+        slot,
+        "shot_result",
+        { shooterSlot: slot, r, c, result: "miss", lostAll: false },
+        opp
+      );
+      return;
+    }
+
+    grid[r][c] = 2;
+    const cells = bsShipCells(hitShip);
+    const allHit = cells.every(([sr, sc]) => grid[sr][sc] >= 2);
+    let sunkShip = undefined;
+    if (allHit) {
+      for (const [sr, sc] of cells) grid[sr][sc] = 3;
+      sunkShip = {
+        id: hitShip.id,
+        kind: hitShip.kind,
+        len: hitShip.len,
+        thick: hitShip.thick,
+        r: hitShip.r,
+        c: hitShip.c,
+        horizontal: hitShip.horizontal,
+      };
+      bs.sunkCount[slot] += 1;
+    }
+    const lostAll = allHit && bs.sunkCount[slot] >= BS_FLEET_COUNT;
+    bsEmitEventAll(
+      room,
+      slot,
+      "shot_result",
+      {
+        shooterSlot: slot,
+        r,
+        c,
+        result: allHit ? "sunk" : "hit",
+        sunkShip,
+        lostAll,
+      },
+      slot
+    );
+
+    if (lostAll) {
+      bs.phase = "finished";
+      room.status = "finished";
+      room.winnerSlot = slot;
+      room.winReason = "إغراق كامل الأسطول";
+      room.updatedAt = Date.now();
+      broadcastRoomState(room, false);
+    }
+  }
+}
+
 function handleMove(ws, msg) {
   const ctx = getRoomAndActor(ws);
   if (!ctx) return;
   const { room, slot } = ctx;
+  if (room.gameId === "battleship") {
+    handleBattleshipMove(room, slot, msg);
+    return;
+  }
   if (room.status === "waiting" || room.status === "expired") return;
 
   const kind = sanitizeString(msg.kind, 48, "move");
@@ -724,6 +933,7 @@ function handleRematch(ws) {
     room.seq = 0;
     room.events = [];
     room.state = null;
+    room.bs = null;
     room.winnerSlot = null;
     room.winReason = null;
     room.status = "playing";

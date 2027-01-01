@@ -674,6 +674,7 @@ export function BattleshipGame({
     online.isOnline ? (online.turn === online.mySlot ? 1 : 2) : 1
   );
   const [awaitingResult, setAwaitingResult] = useState(false);
+  const [pendingShot, setPendingShot] = useState<[number, number] | null>(null);
   const [statusMsg, setStatusMsg] = useState("اسحب السفن وافلتها لوضعها. اضغط على سفينة لتدويرها.");
   const [enemySunkCount, setEnemySunkCount] = useState(0);
   const [mySunkCount, setMySunkCount] = useState(0);
@@ -697,8 +698,10 @@ export function BattleshipGame({
   const myReadyRef = useRef(myReady);
   const oppReadyRef = useRef(oppReady);
   const winnerRef = useRef(winner);
+  const turnRef = useRef(turn);
   const enemySunkRef = useRef(enemySunkCount);
   const mySunkRef = useRef(mySunkCount);
+  const pendingTimerRef = useRef<number | null>(null);
 
   myFleetRef.current = myFleet;
   botFleetRef.current = botFleet;
@@ -708,6 +711,7 @@ export function BattleshipGame({
   myReadyRef.current = myReady;
   oppReadyRef.current = oppReady;
   winnerRef.current = winner;
+  turnRef.current = turn;
   enemySunkRef.current = enemySunkCount;
   mySunkRef.current = mySunkCount;
 
@@ -770,11 +774,22 @@ export function BattleshipGame({
       setBotFleet(bf);
       botFleetRef.current = bf;
     }
-    setMyShots(emptyShotGrid());
-    setOppShots(emptyShotGrid());
+    const emptyA = emptyShotGrid();
+    const emptyB = emptyShotGrid();
+    myShotsRef.current = emptyA;
+    oppShotsRef.current = emptyB;
+    setMyShots(emptyA);
+    setOppShots(emptyB);
     setSunkEnemyShips([]);
     setLastMyShot(null);
     setLastOppShot(null);
+    setPendingShot(null);
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+    }
+    setMyFxSeq(0);
+    setOppFxSeq(0);
     setPhase("setup");
     phaseRef.current = "setup";
     setMyReady(false);
@@ -795,7 +810,10 @@ export function BattleshipGame({
     setSurrenderStage("none");
     setTimeLeft(TURN_SECONDS);
     setConfirmSurrender(false);
-    if (!isOnline) setTurn(1);
+    if (!isOnline) {
+      turnRef.current = 1;
+      setTurn(1);
+    }
   }, [isOnline]);
 
   // --- Drag & Tap-to-Rotate Setup Logic ---
@@ -915,91 +933,76 @@ export function BattleshipGame({
   };
 
   const handleLockReady = () => {
-    if (phase !== "setup" || myReady) return;
+    if (online.isSpectator || phase !== "setup" || myReady) return;
     ensureAudio();
     playSound(audioRef.current, muted, "move");
     setMyReady(true);
     myReadyRef.current = true;
     if (isOnline) {
-      online.sendMove("ready", { ok: true });
-      if (oppReadyRef.current) {
-        setPhase("battle");
-        phaseRef.current = "battle";
-        setTurn(online.turn === online.mySlot ? 1 : 2);
-        setStatusMsg(online.turn === online.mySlot ? "دورك! اضغط على مربع لقصف الخصم." : `بانتظار هجوم ${oppName}...`);
-        setTimeLeft(TURN_SECONDS);
-      } else {
-        setStatusMsg(`لقد قدمت سفنك. بانتظار ${oppName}...`);
-      }
+      setStatusMsg(oppReadyRef.current ? "جاري بدء المعركة..." : `لقد قدمت سفنك. بانتظار ${oppName}...`);
+      online.sendMove("ready", { fleet: myFleetRef.current });
     } else {
       setPhase("battle");
       phaseRef.current = "battle";
+      turnRef.current = 1;
       setTurn(1);
       setStatusMsg("دورك! اضغط على مربع لقصف أسطول الخصم.");
       setTimeLeft(TURN_SECONDS);
     }
   };
 
-  const resolveEnemyShotOnMe = useCallback(
-    (r: number, c: number, isReplay = false) => {
+  const applyEnemyShotResult = useCallback(
+    (
+      r: number,
+      c: number,
+      result: "miss" | "hit" | "sunk",
+      sunkShip?: SunkEnemyShip,
+      lostAll?: boolean,
+      isReplay = false,
+      nextTurnSlot?: number
+    ) => {
       const curShots = oppShotsRef.current;
       if (curShots[r][c] !== 0) return;
       const next = curShots.map((row) => row.slice());
-      const fleet = myFleetRef.current;
-      const hitShip = fleet.find((s) =>
-        getShipCells(s).some(([sr, sc]) => sr === r && sc === c)
-      );
-
       setLastOppShot([r, c]);
       if (!isReplay) setOppFxSeq((n) => n + 1);
 
-      if (!hitShip) {
+      if (result === "miss") {
         next[r][c] = 1;
         oppShotsRef.current = next;
         setOppShots(next);
+        const myNextTurn: 1 | 2 =
+          typeof nextTurnSlot === "number" ? (nextTurnSlot === online.mySlot ? 1 : 2) : 1;
+        turnRef.current = myNextTurn;
+        setTurn(myNextTurn);
+        setTimeLeft(TURN_SECONDS);
         if (!isReplay) {
           playSound(ensureAudio(), muted, "splash");
           setStatusMsg(`${oppName} أخطأ. إنه دورك.`);
         }
-        if (isOnline && !isReplay && !online.isSpectator) {
-          online.sendMove("shot_result", { r, c, result: "miss" }, { nextTurn: online.mySlot });
-        }
-        setTurn(1);
-        setTimeLeft(TURN_SECONDS);
         return;
       }
 
-      next[r][c] = 2;
-      const cells = getShipCells(hitShip);
-      const allHit = cells.every(([sr, sc]) => next[sr][sc] >= 2);
-      let sunkShip: SunkEnemyShip | undefined;
-      if (allHit) {
-        for (const [sr, sc] of cells) next[sr][sc] = 3;
-        sunkShip = {
-          id: hitShip.id,
-          kind: hitShip.kind,
-          len: hitShip.len,
-          thick: hitShip.thick,
-          r: hitShip.r,
-          c: hitShip.c,
-          horizontal: hitShip.horizontal,
+      if (result === "sunk" && sunkShip) {
+        const tempPlaced: PlacedShip = {
+          id: sunkShip.id || `${sunkShip.r}-${sunkShip.c}`,
+          kind: sunkShip.kind,
+          len: sunkShip.len,
+          thick: sunkShip.thick,
+          r: sunkShip.r,
+          c: sunkShip.c,
+          horizontal: sunkShip.horizontal,
         };
+        for (const [sr, sc] of getShipCells(tempPlaced)) next[sr][sc] = 3;
         mySunkRef.current += 1;
         setMySunkCount(mySunkRef.current);
+      } else {
+        next[r][c] = 2;
       }
       oppShotsRef.current = next;
       setOppShots(next);
 
-      const rem = countRemainingCells(fleet, next);
-      if (isOnline && !isReplay && !online.isSpectator) {
-        online.sendMove(
-          "shot_result",
-          { r, c, result: allHit ? "sunk" : "hit", sunkShip, lostAll: rem === 0 },
-          { nextTurn: online.mySlot === 0 ? 1 : 0 }
-        );
-      }
-
-      if (rem === 0) {
+      if (lostAll || mySunkRef.current >= FLEET_DEFS.length) {
         setWinner(2);
         winnerRef.current = 2;
         setPhase("finished");
@@ -1008,18 +1011,59 @@ export function BattleshipGame({
         return;
       }
 
+      const myNextTurn: 1 | 2 =
+        typeof nextTurnSlot === "number" ? (nextTurnSlot === online.mySlot ? 1 : 2) : 2;
+      turnRef.current = myNextTurn;
+      setTurn(myNextTurn);
+      setTimeLeft(TURN_SECONDS);
       if (!isReplay) {
-        playSound(ensureAudio(), muted, allHit ? "sunk" : "hit");
+        playSound(ensureAudio(), muted, result === "sunk" ? "sunk" : "hit");
         setStatusMsg(
-          allHit
+          result === "sunk"
             ? `${oppName} أغرق سفينة! ${oppName} يمكنه الهجوم مرة أخرى.`
             : `${oppName} أصاب سفينة! ${oppName} يمكنه الهجوم مرة أخرى.`
         );
       }
-      setTurn(2);
-      setTimeLeft(TURN_SECONDS);
     },
-    [isOnline, online, oppName, ensureAudio, muted]
+    [online.mySlot, oppName, ensureAudio, muted]
+  );
+
+  const resolveEnemyShotOnMe = useCallback(
+    (r: number, c: number) => {
+      const curShots = oppShotsRef.current;
+      if (curShots[r][c] !== 0) return;
+      const fleet = myFleetRef.current;
+      const hitShip = fleet.find((s) =>
+        getShipCells(s).some(([sr, sc]) => sr === r && sc === c)
+      );
+      if (!hitShip) {
+        applyEnemyShotResult(r, c, "miss");
+        return;
+      }
+      const temp = curShots.map((row) => row.slice());
+      temp[r][c] = 2;
+      const cells = getShipCells(hitShip);
+      const allHit = cells.every(([sr, sc]) => temp[sr][sc] >= 2);
+      const lostAll = allHit && countRemainingCells(fleet, temp) === 0;
+      applyEnemyShotResult(
+        r,
+        c,
+        allHit ? "sunk" : "hit",
+        allHit
+          ? {
+              id: hitShip.id,
+              kind: hitShip.kind,
+              len: hitShip.len,
+              thick: hitShip.thick,
+              r: hitShip.r,
+              c: hitShip.c,
+              horizontal: hitShip.horizontal,
+            }
+          : undefined,
+        lostAll
+      );
+    },
+    [applyEnemyShotResult]
   );
 
   const applyMyShotResult = useCallback(
@@ -1029,9 +1073,19 @@ export function BattleshipGame({
       result: "miss" | "hit" | "sunk",
       sunkShip?: SunkEnemyShip,
       lostAll?: boolean,
-      isReplay = false
+      isReplay = false,
+      nextTurnSlot?: number
     ) => {
-      const next = myShotsRef.current.map((row) => row.slice());
+      if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      setPendingShot(null);
+      setAwaitingResult(false);
+
+      const cur = myShotsRef.current;
+      if (cur[r][c] !== 0) return;
+      const next = cur.map((row) => row.slice());
       setLastMyShot([r, c]);
       if (!isReplay) setMyFxSeq((n) => n + 1);
 
@@ -1039,8 +1093,14 @@ export function BattleshipGame({
         next[r][c] = 1;
         myShotsRef.current = next;
         setMyShots(next);
-        setAwaitingResult(false);
-        setTurn(2);
+        const myNextTurn: 1 | 2 =
+          isOnline && typeof nextTurnSlot === "number"
+            ? nextTurnSlot === online.mySlot
+              ? 1
+              : 2
+            : 2;
+        turnRef.current = myNextTurn;
+        setTurn(myNextTurn);
         setTimeLeft(TURN_SECONDS);
         if (!isReplay) {
           playSound(ensureAudio(), muted, "splash");
@@ -1072,7 +1132,6 @@ export function BattleshipGame({
       }
       myShotsRef.current = next;
       setMyShots(next);
-      setAwaitingResult(false);
 
       if (lostAll || enemySunkRef.current >= FLEET_DEFS.length) {
         setWinner(1);
@@ -1080,12 +1139,18 @@ export function BattleshipGame({
         setPhase("finished");
         phaseRef.current = "finished";
         setWinReason("أغرقت أسطول الخصم بالكامل!");
-        if (isOnline && !isReplay && !online.isSpectator) {
-          online.sendFinish(online.mySlot, "إغراق كامل الأسطول");
-        }
         return;
       }
 
+      const myNextTurn: 1 | 2 =
+        isOnline && typeof nextTurnSlot === "number"
+          ? nextTurnSlot === online.mySlot
+            ? 1
+            : 2
+          : 1;
+      turnRef.current = myNextTurn;
+      setTurn(myNextTurn);
+      setTimeLeft(TURN_SECONDS);
       if (!isReplay) {
         playSound(ensureAudio(), muted, result === "sunk" ? "sunk" : "hit");
         setStatusMsg(
@@ -1094,23 +1159,34 @@ export function BattleshipGame({
             : "إصابة مباشرة! يمكنك الهجوم مرة أخرى."
         );
       }
-      setTurn(1);
-      setTimeLeft(TURN_SECONDS);
     },
-    [oppName, ensureAudio, muted, isOnline, online]
+    [oppName, ensureAudio, muted, isOnline, online.mySlot]
   );
 
   const fireAtEnemy = useCallback(
     (r: number, c: number) => {
       if (online.isSpectator) return;
       if (phaseRef.current !== "battle" || winnerRef.current !== 0 || awaitingResult) return;
+      if (turnRef.current !== 1) return;
       if (myShotsRef.current[r][c] !== 0) return;
       ensureAudio();
 
       if (isOnline) {
         playSound(ensureAudio(), muted, "fire");
         setAwaitingResult(true);
+        setPendingShot([r, c]);
         setStatusMsg("جاري إطلاق القذيفة...");
+        if (pendingTimerRef.current !== null) {
+          window.clearTimeout(pendingTimerRef.current);
+        }
+        pendingTimerRef.current = window.setTimeout(() => {
+          pendingTimerRef.current = null;
+          setAwaitingResult(false);
+          setPendingShot(null);
+          if (phaseRef.current === "battle" && winnerRef.current === 0 && turnRef.current === 1) {
+            setStatusMsg("لم يصل الرد — اضغط للمحاولة مجدداً.");
+          }
+        }, 3500);
         online.sendMove("shot", { r, c });
         return;
       }
@@ -1150,48 +1226,65 @@ export function BattleshipGame({
 
   const resolveEnemyRef = useRef(resolveEnemyShotOnMe);
   resolveEnemyRef.current = resolveEnemyShotOnMe;
+  const applyEnemyRef = useRef(applyEnemyShotResult);
+  applyEnemyRef.current = applyEnemyShotResult;
   const applyResultRef = useRef(applyMyShotResult);
   applyResultRef.current = applyMyShotResult;
 
-  // Online event sync
+  // Clean up safety timer on unmount
+  useEffect(() => {
+    return () => {
+      if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Online event sync (server-authoritative — both players + spectators get exact same shot_result)
   useEffect(() => {
     if (!isOnline) return;
     return online.subscribe((pkt) => {
       if (pkt.type === "rematch_start") {
         reset();
-        setTurn(pkt.turn === online.mySlot ? 1 : 2);
+        const t: 1 | 2 = pkt.turn === online.mySlot ? 1 : 2;
+        turnRef.current = t;
+        setTurn(t);
         return;
       }
       if (pkt.type !== "event") return;
-      const { kind, fromSlot, payload } = pkt.event;
+      const { kind, fromSlot, nextTurn, payload } = pkt.event;
       const p = (payload || {}) as Record<string, unknown>;
-      const fromMe = fromSlot === online.mySlot;
 
-      if (kind === "ready") {
-        if (fromMe) {
+      if (kind === "bs_ready") {
+        const readySlot = typeof p.slot === "number" ? p.slot : fromSlot;
+        if (readySlot === online.mySlot) {
           setMyReady(true);
           myReadyRef.current = true;
         } else {
           setOppReady(true);
           oppReadyRef.current = true;
         }
-        if (myReadyRef.current && oppReadyRef.current && phaseRef.current === "setup") {
-          setPhase("battle");
-          phaseRef.current = "battle";
-          setTurn(online.turn === online.mySlot ? 1 : 2);
-          setStatusMsg(
-            online.turn === online.mySlot ? "دورك! اضغط على مربع لقصف الخصم." : `بانتظار هجوم ${oppName}...`
-          );
-          setTimeLeft(TURN_SECONDS);
-        }
         return;
       }
 
-      if (kind === "shot") {
-        const r = Number(p.r);
-        const c = Number(p.c);
-        if (!Number.isInteger(r) || !Number.isInteger(c)) return;
-        if (!fromMe && !online.isSpectator) resolveEnemyRef.current(r, c, pkt.isReplay);
+      if (kind === "battle_start") {
+        const startSlot = typeof p.turn === "number" ? p.turn : nextTurn;
+        const myTurn: 1 | 2 = startSlot === online.mySlot ? 1 : 2;
+        setMyReady(true);
+        myReadyRef.current = true;
+        setOppReady(true);
+        oppReadyRef.current = true;
+        setPhase("battle");
+        phaseRef.current = "battle";
+        turnRef.current = myTurn;
+        setTurn(myTurn);
+        setAwaitingResult(false);
+        setPendingShot(null);
+        setTimeLeft(TURN_SECONDS);
+        setStatusMsg(
+          myTurn === 1 ? "دورك! اضغط على مربع لقصف الخصم." : `بانتظار هجوم ${oppName}...`
+        );
         return;
       }
 
@@ -1201,7 +1294,14 @@ export function BattleshipGame({
         const result = p.result as "miss" | "hit" | "sunk";
         const sunkShip = p.sunkShip as SunkEnemyShip | undefined;
         const lostAll = Boolean(p.lostAll);
-        if (!fromMe) applyResultRef.current(r, c, result, sunkShip, lostAll, pkt.isReplay);
+        const shooterSlot = typeof p.shooterSlot === "number" ? p.shooterSlot : fromSlot;
+        if (!Number.isInteger(r) || !Number.isInteger(c)) return;
+        const isMyShot = shooterSlot === online.mySlot;
+        if (isMyShot) {
+          applyResultRef.current(r, c, result, sunkShip, lostAll, pkt.isReplay, nextTurn);
+        } else {
+          applyEnemyRef.current(r, c, result, sunkShip, lostAll, pkt.isReplay, nextTurn);
+        }
       }
     });
   }, [isOnline, online, reset, oppName]);
@@ -1464,8 +1564,9 @@ export function BattleshipGame({
                 {Array.from({ length: SIZE }).map((_, r) =>
                   Array.from({ length: SIZE }).map((__, c) => {
                     const val = myShots[r][c];
-                    const clickable = !isOver && turn === 1 && !awaitingResult && val === 0;
+                    const clickable = !online.isSpectator && !isOver && turn === 1 && !awaitingResult && val === 0;
                     const isLast = lastMyShot?.[0] === r && lastMyShot?.[1] === c;
+                    const isPending = val === 0 && pendingShot?.[0] === r && pendingShot?.[1] === c;
                     return (
                       <button
                         key={`${r}-${c}`}
@@ -1481,6 +1582,9 @@ export function BattleshipGame({
                             : "cursor-default"
                         }`}
                       >
+                        {isPending && (
+                          <span className="h-[68%] w-[68%] animate-ping rounded-full border-2 border-amber-300/90 bg-amber-200/20" />
+                        )}
                         {val === 1 && <MissMark isLast={isLast} fxSeq={myFxSeq} />}
                         {(val === 2 || val === 3) && <HitBurst isLast={isLast} fxSeq={myFxSeq} />}
                       </button>
