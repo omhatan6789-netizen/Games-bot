@@ -26,7 +26,47 @@ export const MINIAPP_INLINE_GAMES = [
 
 const GAME_BY_ID = new Map(MINIAPP_INLINE_GAMES.map((g) => [g.id, g]));
 const matchRooms = new Map();
+const pendingInlineCards = new Map();
 let expiryTimer = null;
+
+function prunePendingInlineCards(now = Date.now()) {
+  if (pendingInlineCards.size < 400) return;
+  for (const [k, v] of pendingInlineCards.entries()) {
+    if (now - (v?.createdAt || 0) > 30 * 60 * 1000) {
+      pendingInlineCards.delete(k);
+    }
+  }
+}
+
+async function resolveCreatorName(api, creatorId, fallback = "") {
+  const cleanFallback = String(fallback || "").trim();
+  if (cleanFallback && cleanFallback !== "صاحب التحدي") return cleanFallback;
+  const uid = Number(creatorId || 0);
+  if (!uid) return "اللاعب 1";
+  if (api?.getChat) {
+    try {
+      const chat = await api.getChat(uid);
+      const full = [chat?.first_name, chat?.last_name].filter(Boolean).join(" ").trim();
+      if (full) return full;
+      if (chat?.username) return `@${chat.username}`;
+    } catch {}
+  }
+  if (pool) {
+    try {
+      const r = await pool.query(
+        `SELECT first_name, username FROM users WHERE user_id = $1 LIMIT 1`,
+        [uid]
+      );
+      const row = r.rows[0];
+      if (row) {
+        const clean = String(row.first_name || "").trim();
+        if (clean) return clean;
+        if (row.username) return `@${row.username}`;
+      }
+    } catch {}
+  }
+  return "اللاعب 1";
+}
 
 function normalizeText(raw) {
   return String(raw || "")
@@ -73,15 +113,33 @@ function isRoomExpired(room, now = Date.now()) {
 }
 
 function getParticipantsList(room) {
-  if (Array.isArray(room?.participants) && room.participants.length > 0) {
-    return room.participants;
-  }
+  const creatorId = Number(room?.creatorId || 0);
+  const creatorName =
+    room?.creatorName && room.creatorName !== "صاحب التحدي"
+      ? room.creatorName
+      : "اللاعب 1";
+  const raw = Array.isArray(room?.participants) ? room.participants : [];
   const list = [];
-  if (room?.creatorId) {
-    list.push({ id: Number(room.creatorId), name: room.creatorName || "صاحب التحدي" });
+  if (creatorId) {
+    const existingCreator = raw.find((p) => Number(p?.id) === creatorId);
+    const name =
+      existingCreator?.name && existingCreator.name !== "صاحب التحدي"
+        ? existingCreator.name
+        : creatorName;
+    list.push({ id: creatorId, name });
   }
-  if (room?.opponentId && Number(room.opponentId) !== Number(room.creatorId)) {
-    list.push({ id: Number(room.opponentId), name: room.opponentName || "لاعب" });
+  for (const p of raw) {
+    const pid = Number(p?.id || 0);
+    if (!pid) continue;
+    if (creatorId && pid === creatorId) continue;
+    if (list.some((x) => Number(x.id) === pid)) continue;
+    list.push({ id: pid, name: p?.name || "لاعب" });
+  }
+  if (room?.opponentId && Number(room.opponentId) !== creatorId) {
+    const oid = Number(room.opponentId);
+    if (!list.some((x) => Number(x.id) === oid)) {
+      list.push({ id: oid, name: room.opponentName || "لاعب" });
+    }
   }
   return list;
 }
@@ -148,7 +206,7 @@ export async function ensureInlineMatchesSchema() {
 
 async function saveMatchRoom(room) {
   if (!room.createdAt) room.createdAt = Date.now();
-  if (!room.expiresAt && room.status === "waiting") {
+  if (!room.expiresAt && (room.status === "waiting" || room.status === "matched")) {
     room.expiresAt = room.createdAt + ROOM_WAIT_TIMEOUT_MS;
   }
   room.maxPlayers = Math.max(2, Math.min(8, Number(room.maxPlayers || 2)));
@@ -339,6 +397,16 @@ export async function handleInlineGamesQuery(ctx, quranGame = null) {
 
     const buildCard = (game, mode, maxPlayers, labelSuffix = "") => {
       const roomId = randomBytes(5).toString("hex");
+      prunePendingInlineCards();
+      pendingInlineCards.set(roomId, {
+        roomId,
+        gameId: game.id,
+        creatorId: senderId,
+        creatorName: senderName,
+        mode,
+        maxPlayers,
+        createdAt: Date.now(),
+      });
       const playersDesc =
         mode === "2vs2"
           ? "فريقين (2vs2)"
@@ -424,15 +492,24 @@ export async function handleInlineGameChosen(ctx, quranGame = null) {
     const creatorName =
       [ctx.from?.first_name, ctx.from?.last_name].filter(Boolean).join(" ").trim() ||
       (ctx.from?.username ? `@${ctx.from.username}` : "لاعب");
+    const pending = pendingInlineCards.get(roomId);
+    pendingInlineCards.delete(roomId);
     const existing = await loadMatchRoom(roomId);
     const now = Date.now();
-    const participants = existing?.participants?.length
-      ? existing.participants
-      : [{ id: creatorId, name: creatorName }];
+    const effectiveCreatorId = creatorId || existing?.creatorId || pending?.creatorId || 0;
+    const effectiveCreatedAt = existing?.createdAt || now;
+    const effectiveExpiresAt = existing?.expiresAt || effectiveCreatedAt + ROOM_WAIT_TIMEOUT_MS;
+    const mergedParticipants = getParticipantsList({
+      creatorId: effectiveCreatorId,
+      creatorName,
+      opponentId: existing?.opponentId || null,
+      opponentName: existing?.opponentName || null,
+      participants: existing?.participants || [],
+    });
     await saveMatchRoom({
       roomId,
       gameId,
-      creatorId: creatorId || existing?.creatorId || 0,
+      creatorId: effectiveCreatorId,
       creatorName,
       opponentId: existing?.opponentId || null,
       opponentName: existing?.opponentName || null,
@@ -440,9 +517,9 @@ export async function handleInlineGameChosen(ctx, quranGame = null) {
       inlineMessageId: chosen.inline_message_id || existing?.inlineMessageId || null,
       mode,
       maxPlayers,
-      participants,
-      createdAt: existing?.createdAt || now,
-      expiresAt: existing?.expiresAt || now + ROOM_WAIT_TIMEOUT_MS,
+      participants: mergedParticipants,
+      createdAt: effectiveCreatedAt,
+      expiresAt: effectiveExpiresAt,
     });
     return;
   }
@@ -542,27 +619,47 @@ export async function handleMiniAppMatchCallback(ctx) {
 
     const parsed = parseModeTag(modeTag, game);
     let room = await loadMatchRoom(roomId);
+    const pending = pendingInlineCards.get(roomId);
     const now = Date.now();
     if (!room) {
+      const effectiveCreatorId = encodedCreatorId || pending?.creatorId || 0;
+      const realCreatorName = await resolveCreatorName(
+        ctx.api,
+        effectiveCreatorId,
+        pending?.creatorName || ""
+      );
+      const createdAt = now;
       room = {
         roomId,
         gameId,
-        creatorId: encodedCreatorId,
-        creatorName: "صاحب التحدي",
+        creatorId: effectiveCreatorId,
+        creatorName: realCreatorName,
         opponentId: null,
         opponentName: null,
         status: "waiting",
         inlineMessageId: ctx.callbackQuery?.inline_message_id || null,
-        mode: parsed.mode,
-        maxPlayers: parsed.maxPlayers,
-        participants: encodedCreatorId
-          ? [{ id: encodedCreatorId, name: "صاحب التحدي" }]
+        mode: pending?.mode || parsed.mode,
+        maxPlayers: pending?.maxPlayers || parsed.maxPlayers,
+        participants: effectiveCreatorId
+          ? [{ id: effectiveCreatorId, name: realCreatorName }]
           : [],
-        createdAt: now,
-        expiresAt: now + ROOM_WAIT_TIMEOUT_MS,
+        createdAt,
+        expiresAt: createdAt + ROOM_WAIT_TIMEOUT_MS,
       };
-    } else if (!room.creatorId && encodedCreatorId) {
-      room.creatorId = encodedCreatorId;
+      pendingInlineCards.delete(roomId);
+    } else {
+      if (!room.creatorId && (encodedCreatorId || pending?.creatorId)) {
+        room.creatorId = encodedCreatorId || pending.creatorId;
+      }
+      if (!room.creatorName || room.creatorName === "صاحب التحدي") {
+        room.creatorName = await resolveCreatorName(
+          ctx.api,
+          room.creatorId,
+          pending?.creatorName || ""
+        );
+      }
+      // Guarantee creator always occupies slot 0 with real name
+      room.participants = getParticipantsList(room);
     }
 
     if (room.status === "cancelled") {
@@ -619,7 +716,7 @@ export async function handleMiniAppMatchCallback(ctx) {
       room.opponentName = clickerName;
     }
     room.status = participants.length >= maxPlayers ? "matched" : "waiting";
-    // Keep room valid while players join up to maxPlayers (reset to 5m once matched/waiting)
+    // Never reset expiresAt when another player joins — original 5-minute room timer stays fixed!
     room.inlineMessageId = ctx.callbackQuery?.inline_message_id || room.inlineMessageId || null;
     await saveMatchRoom(room);
 

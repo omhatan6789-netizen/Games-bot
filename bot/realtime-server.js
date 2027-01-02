@@ -31,7 +31,7 @@ const GAME_DEFAULT_MAX_PLAYERS = {
 };
 
 const HEARTBEAT_INTERVAL_MS = 25000;
-const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+const CLEANUP_INTERVAL_MS = 15 * 1000;
 const ROOM_IDLE_TTL_MS = 30 * 60 * 1000;
 const FINISHED_ROOM_TTL_MS = 10 * 60 * 1000;
 const MAX_EVENTS_PER_ROOM = 800;
@@ -212,6 +212,7 @@ function getOrCreateRoom(roomId, gameId, maxPlayers = 2, mode = "1vs1") {
       players: Array.from({ length: resolvedMax }, () => null),
       spectators: [],
       metaCreatorId: null,
+      metaCreatorName: null,
       metaOpponentId: null,
       metaParticipants: [],
       seed: generateSeed(),
@@ -315,8 +316,34 @@ async function handleJoin(ws, msg) {
   if (dbRoom) {
     if (room.metaCreatorId === null) {
       room.metaCreatorId = dbRoom.creatorId ? `tg:${dbRoom.creatorId}` : null;
+      room.metaCreatorName =
+        dbRoom.creatorName && dbRoom.creatorName !== "صاحب التحدي"
+          ? dbRoom.creatorName
+          : null;
       room.metaOpponentId = dbRoom.opponentId ? `tg:${dbRoom.opponentId}` : null;
       room.metaParticipants = Array.isArray(dbRoom.participants) ? dbRoom.participants : [];
+    }
+    // Pre-seat the challenge creator permanently in slot 0 so opponents always enter as player 2 (slot 1)
+    if (room.metaCreatorId && !room.players[0]) {
+      const numericCreator = Number(dbRoom.creatorId || 0) || null;
+      room.players[0] = {
+        slot: 0,
+        id: room.metaCreatorId,
+        tgId: numericCreator,
+        name: room.metaCreatorName || "اللاعب 1",
+        photoUrl: null,
+        bannerUrl: null,
+        frameId: null,
+        discId: null,
+        cueId: "basic",
+        themeId: "classic_blue",
+        team: room.mode === "2vs2" ? 0 : 0,
+        chatPrivacy: "everyone",
+        connected: false,
+        hasJoinedWs: false,
+        rematchReady: false,
+        ws: null,
+      };
     }
     if (room.status === "waiting") {
       if (dbRoom.expiresAt) {
@@ -453,6 +480,7 @@ async function handleJoin(ws, msg) {
     team,
     chatPrivacy,
     connected: true,
+    hasJoinedWs: true,
     rematchReady: existing?.rematchReady || false,
     ws,
   };
@@ -461,8 +489,13 @@ async function handleJoin(ws, msg) {
   room.updatedAt = Date.now();
 
   const count = activePlayerCount(room);
-  // Only auto-start strict 2-player rooms. Multi-player rooms (>2) wait for the challenger (slot 0) to press Start.
-  if (room.status === "waiting" && room.maxPlayers === 2 && count >= 2) {
+  const bothJoinedWs =
+    room.maxPlayers === 2 &&
+    room.players[0]?.hasJoinedWs &&
+    room.players[1]?.hasJoinedWs;
+  // Only auto-start strict 2-player rooms once BOTH players actually open the room.
+  // Multi-player rooms (>2) wait for the challenger (slot 0) to press Start.
+  if (room.status === "waiting" && room.maxPlayers === 2 && count >= 2 && bothJoinedWs) {
     room.status = "playing";
     room.turn = room.starterSlot;
     void markMatchRoomStatus(room.roomId, "playing");
@@ -927,7 +960,10 @@ function handleRematch(ws) {
 
   if (allReady) {
     for (const p of active) p.rematchReady = false;
-    room.starterSlot = getNextActiveSlot(room, room.starterSlot);
+    room.starterSlot =
+      room.gameId === "ultimatexo"
+        ? 0
+        : getNextActiveSlot(room, room.starterSlot);
     room.turn = room.starterSlot;
     room.seed = generateSeed();
     room.seq = 0;

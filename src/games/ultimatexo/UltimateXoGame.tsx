@@ -267,6 +267,22 @@ export function UltimateXoGame({
   const oppName = isOnline ? online.opponent?.name || botName : botName;
   const oppAvatar = isOnline ? online.opponent?.photoUrl || botAvatar : botAvatar;
   const oppFrameId = isOnline ? online.opponent?.frameId || null : null;
+  const selfName = online.isSpectator
+    ? online.players[0]?.name || "اللاعب 1"
+    : playerName || "انت";
+  const selfAvatar = online.isSpectator
+    ? online.players[0]?.photoUrl || null
+    : playerAvatar;
+  const selfFrameId = online.isSpectator
+    ? online.players[0]?.frameId || null
+    : playerFrameId;
+
+  // Slot 0 (creator) is ALWAYS X (rose) and goes first; slot 1 is ALWAYS O (sky)
+  const mySymbol: "X" | "O" = isOnline ? (online.mySlot === 0 ? "X" : "O") : "X";
+  const oppSymbol: "X" | "O" = mySymbol === "X" ? "O" : "X";
+  const myIsX = mySymbol === "X";
+  const myGlyph = myIsX ? "✕" : "○";
+  const oppGlyph = myIsX ? "○" : "✕";
 
   const [boards, setBoards] = useState<Mark[][]>(createEmptyBoards);
   const [owners, setOwners] = useState<BoardOwner[]>(() => Array<BoardOwner>(9).fill(0));
@@ -442,6 +458,15 @@ export function UltimateXoGame({
     });
   }, [isOnline, online, reset]);
 
+  // Keep initial turn synced with server slot once match:state arrives before first move
+  useEffect(() => {
+    if (!isOnline || winner !== 0) return;
+    const anyMove = boardsRef.current.some((row) => row.some((v) => v !== 0));
+    if (!anyMove) {
+      setTurn(online.turn === online.mySlot ? 1 : 2);
+    }
+  }, [isOnline, online.mySlot, online.turn, online.status, winner]);
+
   // Forfeit sync
   useEffect(() => {
     if (!isOnline || online.status !== "finished" || winner !== 0) return;
@@ -494,9 +519,11 @@ export function UltimateXoGame({
 
   const myWonCount = owners.filter((o) => o === 1).length;
   const oppWonCount = owners.filter((o) => o === 2).length;
+  const xWonCount = myIsX ? myWonCount : oppWonCount;
+  const oWonCount = myIsX ? oppWonCount : myWonCount;
   const oppBanner = isOnline ? online.opponent?.bannerUrl || null : null;
   const myBanner = online.isSpectator
-    ? online.me?.bannerUrl || null
+    ? online.players[0]?.bannerUrl || null
     : (isOnline ? online.me?.bannerUrl : null) || customBanner;
 
   const isBoardActive = (b: number) => {
@@ -507,11 +534,15 @@ export function UltimateXoGame({
   const turnHint =
     isOver
       ? ""
-      : turn === 1
-        ? activeBoard === null
-          ? "دورك (X) — اختر أي مربع مفتوح"
-          : "دورك (X) — العب داخل المربع المضيء"
-        : `دور ${oppName} (O)`;
+      : online.isSpectator
+        ? turn === 1
+          ? `دور ${selfName} (${mySymbol})`
+          : `دور ${oppName} (${oppSymbol})`
+        : turn === 1
+          ? activeBoard === null
+            ? `دورك (${mySymbol}) — اختر أي مربع مفتوح`
+            : `دورك (${mySymbol}) — العب داخل المربع المضيء`
+          : `دور ${oppName} (${oppSymbol})`;
 
   return (
     <div
@@ -529,31 +560,41 @@ export function UltimateXoGame({
         }`}
       >
         <div className="flex items-center gap-2 text-xs font-extrabold text-slate-300 tabular-nums" dir="rtl">
-          <span className="text-rose-400">X {myWonCount}</span>
+          <span className="text-rose-400">X {xWonCount}</span>
           <span className="text-slate-600">·</span>
-          <span className="text-sky-400">O {oppWonCount}</span>
+          <span className="text-sky-400">O {oWonCount}</span>
         </div>
 
         <div
           className={`relative flex min-w-0 items-center gap-2 overflow-hidden rounded-2xl transition-all ${
             oppBanner
-              ? "border border-sky-300/40 px-2.5 py-1 shadow-md"
+              ? myIsX
+                ? "border border-sky-300/40 px-2.5 py-1 shadow-md"
+                : "border border-rose-300/40 px-2.5 py-1 shadow-md"
               : turn === 2
-                ? "bg-sky-500/15 px-2.5 py-1 ring-1 ring-sky-400/50"
+                ? myIsX
+                  ? "bg-sky-500/15 px-2.5 py-1 ring-1 ring-sky-400/50"
+                  : "bg-rose-500/15 px-2.5 py-1 ring-1 ring-rose-400/50"
                 : "px-1 py-0.5"
           }`}
         >
           <PlayerBannerBg src={oppBanner} className="opacity-100" overlayClassName="bg-[#0b1220]/60" />
           {turn === 2 && !isOver && (
-            <span className="relative z-10 text-base font-black text-sky-300 tabular-nums">
+            <span className={`relative z-10 text-base font-black tabular-nums ${myIsX ? "text-sky-300" : "text-rose-300"}`}>
               {timeLeft}
             </span>
           )}
           <span className="relative z-10 max-w-[130px] truncate text-sm font-extrabold text-white">
             {oppName}
           </span>
-          <span className="relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-sky-500/20 text-[11px] font-black text-sky-300 ring-1 ring-sky-400/50">
-            O
+          <span
+            className={`relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[11px] font-black ring-1 ${
+              myIsX
+                ? "bg-sky-500/20 text-sky-300 ring-sky-400/50"
+                : "bg-rose-500/20 text-rose-300 ring-rose-400/50"
+            }`}
+          >
+            {oppSymbol}
           </span>
           <PlayerAvatar
             name={oppName}
@@ -623,13 +664,25 @@ export function UltimateXoGame({
                       } ${isLast ? "ring-1 ring-amber-300/85" : ""}`}
                     >
                       {cell === 1 && (
-                        <span className="text-rose-400 drop-shadow-[0_1px_4px_rgba(244,63,94,0.45)]">
-                          ✕
+                        <span
+                          className={
+                            myIsX
+                              ? "text-rose-400 drop-shadow-[0_1px_4px_rgba(244,63,94,0.45)]"
+                              : "text-sky-400 drop-shadow-[0_1px_4px_rgba(56,189,248,0.45)]"
+                          }
+                        >
+                          {myGlyph}
                         </span>
                       )}
                       {cell === 2 && (
-                        <span className="text-sky-400 drop-shadow-[0_1px_4px_rgba(56,189,248,0.45)]">
-                          ○
+                        <span
+                          className={
+                            myIsX
+                              ? "text-sky-400 drop-shadow-[0_1px_4px_rgba(56,189,248,0.45)]"
+                              : "text-rose-400 drop-shadow-[0_1px_4px_rgba(244,63,94,0.45)]"
+                          }
+                        >
+                          {oppGlyph}
                         </span>
                       )}
                       {isLast && cell !== 0 && (
@@ -644,29 +697,49 @@ export function UltimateXoGame({
                   <div
                     className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 backdrop-blur-[1.5px] ${
                       owner === 1
-                        ? "bg-rose-950/76 ring-1 ring-rose-400/75"
+                        ? myIsX
+                          ? "bg-rose-950/76 ring-1 ring-rose-400/75"
+                          : "bg-sky-950/76 ring-1 ring-sky-400/75"
                         : owner === 2
-                          ? "bg-sky-950/76 ring-1 ring-sky-400/75"
+                          ? myIsX
+                            ? "bg-sky-950/76 ring-1 ring-sky-400/75"
+                            : "bg-rose-950/76 ring-1 ring-rose-400/75"
                           : "bg-slate-900/72 ring-1 ring-slate-600/60"
                     }`}
                   >
                     {owner === 1 && (
                       <>
-                        <span className="text-[36px] sm:text-[44px] font-black leading-none text-rose-400 drop-shadow-[0_2px_10px_rgba(244,63,94,0.6)]">
-                          ✕
+                        <span
+                          className={`text-[36px] sm:text-[44px] font-black leading-none ${
+                            myIsX
+                              ? "text-rose-400 drop-shadow-[0_2px_10px_rgba(244,63,94,0.6)]"
+                              : "text-sky-400 drop-shadow-[0_2px_10px_rgba(56,189,248,0.6)]"
+                          }`}
+                        >
+                          {myGlyph}
                         </span>
-                        <div className="flex max-w-[96%] items-center gap-1 rounded-full bg-black/55 px-1.5 py-[2px] ring-1 ring-rose-300/45 shadow-sm">
-                          <span className="flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-full bg-rose-500/40 ring-1 ring-rose-300/70">
-                            {playerAvatar ? (
+                        <div
+                          className={`flex max-w-[96%] items-center gap-1 rounded-full bg-black/55 px-1.5 py-[2px] shadow-sm ring-1 ${
+                            myIsX ? "ring-rose-300/45" : "ring-sky-300/45"
+                          }`}
+                        >
+                          <span
+                            className={`flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-full ring-1 ${
+                              myIsX
+                                ? "bg-rose-500/40 ring-rose-300/70"
+                                : "bg-sky-500/40 ring-sky-300/70"
+                            }`}
+                          >
+                            {selfAvatar ? (
                               <img
-                                src={playerAvatar}
+                                src={selfAvatar}
                                 alt=""
                                 referrerPolicy="no-referrer"
                                 className="h-full w-full object-cover"
                               />
                             ) : (
                               <span className="text-[8px] font-black text-white">
-                                {(playerName || "أ").slice(0, 1)}
+                                {(selfName || "أ").slice(0, 1)}
                               </span>
                             )}
                           </span>
@@ -674,18 +747,34 @@ export function UltimateXoGame({
                             className="truncate text-[9px] sm:text-[10px] font-extrabold leading-tight text-white"
                             dir="auto"
                           >
-                            {playerName || "أنت"}
+                            {selfName}
                           </span>
                         </div>
                       </>
                     )}
                     {owner === 2 && (
                       <>
-                        <span className="text-[36px] sm:text-[44px] font-black leading-none text-sky-400 drop-shadow-[0_2px_10px_rgba(56,189,248,0.6)]">
-                          ○
+                        <span
+                          className={`text-[36px] sm:text-[44px] font-black leading-none ${
+                            myIsX
+                              ? "text-sky-400 drop-shadow-[0_2px_10px_rgba(56,189,248,0.6)]"
+                              : "text-rose-400 drop-shadow-[0_2px_10px_rgba(244,63,94,0.6)]"
+                          }`}
+                        >
+                          {oppGlyph}
                         </span>
-                        <div className="flex max-w-[96%] items-center gap-1 rounded-full bg-black/55 px-1.5 py-[2px] ring-1 ring-sky-300/45 shadow-sm">
-                          <span className="flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-full bg-sky-500/40 ring-1 ring-sky-300/70">
+                        <div
+                          className={`flex max-w-[96%] items-center gap-1 rounded-full bg-black/55 px-1.5 py-[2px] shadow-sm ring-1 ${
+                            myIsX ? "ring-sky-300/45" : "ring-rose-300/45"
+                          }`}
+                        >
+                          <span
+                            className={`flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-full ring-1 ${
+                              myIsX
+                                ? "bg-sky-500/40 ring-sky-300/70"
+                                : "bg-rose-500/40 ring-rose-300/70"
+                            }`}
+                          >
                             {oppAvatar ? (
                               <img
                                 src={oppAvatar}
@@ -747,9 +836,13 @@ export function UltimateXoGame({
         <div
           className={`relative flex min-w-0 items-center gap-2 overflow-hidden rounded-2xl transition-all ${
             myBanner
-              ? "border border-rose-300/40 px-2.5 py-1 shadow-md"
+              ? myIsX
+                ? "border border-rose-300/40 px-2.5 py-1 shadow-md"
+                : "border border-sky-300/40 px-2.5 py-1 shadow-md"
               : turn === 1
-                ? "bg-rose-500/15 px-2.5 py-1 ring-1 ring-rose-400/50"
+                ? myIsX
+                  ? "bg-rose-500/15 px-2.5 py-1 ring-1 ring-rose-400/50"
+                  : "bg-sky-500/15 px-2.5 py-1 ring-1 ring-sky-400/50"
                 : "px-1 py-0.5"
           }`}
         >
@@ -759,16 +852,22 @@ export function UltimateXoGame({
               {timeLeft}
             </span>
           )}
-          <span className="relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-rose-500/20 text-[11px] font-black text-rose-300 ring-1 ring-rose-400/50">
-            X
+          <span
+            className={`relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[11px] font-black ring-1 ${
+              myIsX
+                ? "bg-rose-500/20 text-rose-300 ring-rose-400/50"
+                : "bg-sky-500/20 text-sky-300 ring-sky-400/50"
+            }`}
+          >
+            {mySymbol}
           </span>
           <span className="relative z-10 max-w-[120px] truncate text-sm font-extrabold text-white">
-            {playerName || "انت"}
+            {selfName}
           </span>
           <PlayerAvatar
-            name={playerName}
-            photoUrl={playerAvatar}
-            frameId={playerFrameId}
+            name={selfName}
+            photoUrl={selfAvatar}
+            frameId={selfFrameId}
             size="sm"
             className="relative z-10 ring-2 ring-white/25"
           />
@@ -786,11 +885,11 @@ export function UltimateXoGame({
           hasLiveShrunkBoard
           outcome={winner === "draw" ? "draw" : winner === 1 ? "win" : "loss"}
           reason={winReason}
-          scoreText={`${myWonCount} - ${oppWonCount}`}
+          scoreText={`${xWonCount} - ${oWonCount}`}
           surrenderStage={surrenderStage}
-          playerName={playerName || "انت"}
-          playerAvatar={playerAvatar}
-          playerFrameId={playerFrameId}
+          playerName={selfName}
+          playerAvatar={selfAvatar}
+          playerFrameId={selfFrameId}
           botName={oppName}
           botAvatar={oppAvatar}
           botFrameId={oppFrameId}
