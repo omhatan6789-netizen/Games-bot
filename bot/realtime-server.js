@@ -134,7 +134,7 @@ function getNextActiveSlot(room, currentSlot) {
   return currentSlot;
 }
 
-function buildStatePayload(room, yourSlot, role = "player", includeEvents = false) {
+function buildStatePayload(room, yourSlot, role = "player", includeEvents = false, opts = null) {
   const payload = {
     type: "match:state",
     roomId: room.roomId,
@@ -155,8 +155,28 @@ function buildStatePayload(room, yourSlot, role = "player", includeEvents = fals
     expiresAt: room.expiresAt,
     serverNow: Date.now(),
   };
+  if (
+    room.gameId === "battleship" &&
+    role === "player" &&
+    room.bs &&
+    Array.isArray(room.bs.fleets?.[yourSlot])
+  ) {
+    payload.privateState = {
+      myFleet: room.bs.fleets[yourSlot],
+      bsPhase: room.bs.phase,
+    };
+  }
   if (includeEvents) {
-    payload.events = room.events;
+    const canDelta =
+      opts &&
+      typeof opts.clientSeed === "number" &&
+      opts.clientSeed === room.seed &&
+      typeof opts.sinceSeq === "number" &&
+      opts.sinceSeq > 0 &&
+      opts.sinceSeq <= room.seq;
+    payload.events = canDelta
+      ? room.events.filter((ev) => ev.seq > opts.sinceSeq)
+      : room.events;
     const viewerTeam =
       role === "player" && room.players[yourSlot]
         ? room.players[yourSlot].team ?? null
@@ -644,6 +664,7 @@ function bsEmitEventAll(room, fromSlot, kind, payload, nextTurn) {
     kind,
     payload: payload ?? null,
     nextTurn: room.turn,
+    echoAll: true,
     serverNow: Date.now(),
   };
   room.events.push(eventRecord);
@@ -1013,6 +1034,30 @@ function handleForfeit(ws) {
   broadcastRoomState(room, false);
 }
 
+function handleSync(ws, msg) {
+  const meta = socketMeta.get(ws);
+  if (!meta?.roomId || !meta.role) return;
+  const room = rooms.get(meta.roomId);
+  if (!room) {
+    safeSend(ws, { type: "match:error", error: "انتهت هذه الغرفة أو لم تعد متاحة." });
+    return;
+  }
+  if (room.status === "waiting" && room.expiresAt && Date.now() >= room.expiresAt) {
+    room.status = "expired";
+    void markMatchRoomStatus(room.roomId, "expired");
+    broadcastRoomState(room, false);
+    return;
+  }
+  const slot = meta.role === "player" && meta.slot !== null ? meta.slot : 0;
+  const sinceSeq =
+    typeof msg.lastSeq === "number" && Number.isFinite(msg.lastSeq) && msg.lastSeq >= 0
+      ? Math.floor(msg.lastSeq)
+      : null;
+  const clientSeed =
+    typeof msg.seed === "number" && Number.isFinite(msg.seed) ? msg.seed : null;
+  safeSend(ws, buildStatePayload(room, slot, meta.role, true, { sinceSeq, clientSeed }));
+}
+
 export function getRealtimeStats() {
   let activeSockets = 0;
   for (const room of rooms.values()) {
@@ -1095,6 +1140,9 @@ export function attachRealtimeServer(httpServer) {
           break;
         case "chat:send":
           handleChat(ws, msg);
+          break;
+        case "match:sync":
+          handleSync(ws, msg);
           break;
         case "match:ping":
           safeSend(ws, { type: "match:pong", serverNow: Date.now() });

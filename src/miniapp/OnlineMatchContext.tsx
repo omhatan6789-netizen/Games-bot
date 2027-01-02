@@ -32,6 +32,7 @@ export interface OnlineEventRecord {
   kind: string;
   payload: unknown;
   nextTurn: number;
+  echoAll?: boolean;
   serverNow: number;
 }
 
@@ -88,6 +89,7 @@ export interface OnlineMatchContextValue {
   chatPrivacy: ChatPrivacy;
   chatMessages: OnlineChatMessage[];
   chatError: string | null;
+  privateState: Record<string, unknown> | null;
   sendChat: (text: string, channel?: "all" | "team") => void;
   clearChatError: () => void;
   startMatch: () => void;
@@ -135,6 +137,7 @@ const OFFLINE_CONTEXT: OnlineMatchContextValue = {
   chatPrivacy: "everyone",
   chatMessages: [],
   chatError: null,
+  privateState: null,
   sendChat: () => {},
   clearChatError: () => {},
   startMatch: () => {},
@@ -197,17 +200,22 @@ export function OnlineMatchProvider({
   const [error, setError] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<OnlineChatMessage[]>([]);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [privateState, setPrivateState] = useState<Record<string, unknown> | null>(null);
+  const [replayTick, setReplayTick] = useState(0);
 
   const wsRef = useRef<WebSocket | null>(null);
   const queueRef = useRef<string[]>([]);
   const listenersRef = useRef<Set<(packet: OnlinePacket) => void>>(new Set());
   const pendingReplayRef = useRef<OnlinePacket[]>([]);
   const hasReceivedStateRef = useRef(false);
+  const lastSeedRef = useRef<number>(0);
   const seenSeqRef = useRef<number>(0);
   const clientSeqRef = useRef<number>(0);
   const closedManuallyRef = useRef(false);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
+  const syncWatchdogRef = useRef<number | null>(null);
+  const lastMsgAtRef = useRef<number>(0);
   const joinProfileRef = useRef({
     roomId,
     gameId,
@@ -267,8 +275,10 @@ export function OnlineMatchProvider({
   useEffect(() => {
     closedManuallyRef.current = false;
     seenSeqRef.current = 0;
+    lastSeedRef.current = 0;
     pendingReplayRef.current = [];
     hasReceivedStateRef.current = false;
+    setPrivateState(null);
 
     const connect = () => {
       if (closedManuallyRef.current) return;
@@ -313,6 +323,11 @@ export function OnlineMatchProvider({
       };
 
       ws.onmessage = (evt) => {
+        lastMsgAtRef.current = Date.now();
+        if (syncWatchdogRef.current !== null) {
+          window.clearTimeout(syncWatchdogRef.current);
+          syncWatchdogRef.current = null;
+        }
         let msg: Record<string, unknown>;
         try {
           msg = JSON.parse(String(evt.data));
@@ -323,6 +338,23 @@ export function OnlineMatchProvider({
         if (msg.type === "match:state") {
           const nextRole = msg.role === "spectator" ? "spectator" : "player";
           const nextSlot = typeof msg.yourSlot === "number" ? msg.yourSlot : 0;
+          const nextTurn = typeof msg.turn === "number" ? msg.turn : 0;
+          const nextSeed = typeof msg.seed === "number" && msg.seed > 0 ? msg.seed : 0;
+          const isInitialState = !hasReceivedStateRef.current;
+          const seedChanged =
+            !isInitialState &&
+            nextSeed > 0 &&
+            lastSeedRef.current > 0 &&
+            nextSeed !== lastSeedRef.current;
+          const seqReset =
+            !isInitialState &&
+            typeof msg.seq === "number" &&
+            msg.seq < seenSeqRef.current;
+          const didResetMatch = seedChanged || seqReset;
+
+          hasReceivedStateRef.current = true;
+          if (nextSeed > 0) lastSeedRef.current = nextSeed;
+
           setRole(nextRole);
           setMyIndex(nextSlot);
           if (msg.mode === "2vs2" || msg.mode === "ffa" || msg.mode === "1vs1") {
@@ -338,10 +370,13 @@ export function OnlineMatchProvider({
             setExpiresAt(msg.expiresAt);
           }
           setStatus((msg.status as OnlineMatchContextValue["status"]) || "waiting");
-          setTurnIndex(typeof msg.turn === "number" ? msg.turn : 0);
-          if (typeof msg.seed === "number" && msg.seed > 0) setSeed(msg.seed);
+          setTurnIndex(nextTurn);
+          if (nextSeed > 0) setSeed(nextSeed);
           if (Array.isArray(msg.players)) {
             setPlayers(msg.players as Array<OnlinePlayerMeta | null>);
+          }
+          if (msg.privateState && typeof msg.privateState === "object") {
+            setPrivateState(msg.privateState as Record<string, unknown>);
           }
           setWinnerSlot(
             msg.winnerSlot === "draw" || typeof msg.winnerSlot === "number"
@@ -354,8 +389,19 @@ export function OnlineMatchProvider({
             setChatMessages(msg.chatHistory as OnlineChatMessage[]);
           }
 
-          const isInitialState = !hasReceivedStateRef.current;
-          hasReceivedStateRef.current = true;
+          let queuedAny = false;
+          if (didResetMatch) {
+            seenSeqRef.current = 0;
+            pendingReplayRef.current = [
+              {
+                type: "rematch_start",
+                seed: nextSeed || 1337,
+                turn: nextTurn,
+                yourSlot: nextSlot,
+              },
+            ];
+            queuedAny = true;
+          }
 
           if (Array.isArray(msg.events)) {
             const events = msg.events as OnlineEventRecord[];
@@ -364,18 +410,25 @@ export function OnlineMatchProvider({
                 seenSeqRef.current = ev.seq;
                 const shouldInclude =
                   isInitialState ||
+                  didResetMatch ||
                   nextRole === "spectator" ||
+                  Boolean(ev.echoAll) ||
                   ev.fromSlot !== nextSlot;
                 if (shouldInclude) {
-                  const pkt: OnlinePacket = { type: "event", event: ev, isReplay: true };
-                  if (listenersRef.current.size > 0) {
-                    emitPacket(pkt);
-                  } else {
-                    pendingReplayRef.current.push(pkt);
-                  }
+                  pendingReplayRef.current.push({
+                    type: "event",
+                    event: ev,
+                    isReplay: true,
+                  });
+                  queuedAny = true;
                 }
               }
             }
+          }
+
+          // Defer replay emission until after React commits myIndex/role/status/players/privateState
+          if (queuedAny) {
+            setReplayTick((t) => t + 1);
           }
           return;
         }
@@ -385,7 +438,14 @@ export function OnlineMatchProvider({
           if (typeof ev.seq === "number" && ev.seq <= seenSeqRef.current) return;
           if (typeof ev.seq === "number") seenSeqRef.current = ev.seq;
           if (typeof ev.nextTurn === "number") setTurnIndex(ev.nextTurn);
-          emitPacket({ type: "event", event: ev, isReplay: false });
+          const pkt: OnlinePacket = { type: "event", event: ev, isReplay: false };
+          // Keep strict sequence order if replay events are still waiting to flush
+          if (pendingReplayRef.current.length > 0 || listenersRef.current.size === 0) {
+            pendingReplayRef.current.push(pkt);
+            setReplayTick((t) => t + 1);
+          } else {
+            emitPacket(pkt);
+          }
           return;
         }
 
@@ -430,6 +490,8 @@ export function OnlineMatchProvider({
           const nextTurn = typeof msg.turn === "number" ? msg.turn : 0;
           const nextSeed = typeof msg.seed === "number" ? msg.seed : 1337;
           const nextSlot = typeof msg.yourSlot === "number" ? msg.yourSlot : 0;
+          lastSeedRef.current = nextSeed;
+          setPrivateState(null);
           setSeed(nextSeed);
           setTurnIndex(nextTurn);
           setMyIndex(nextSlot);
@@ -477,10 +539,49 @@ export function OnlineMatchProvider({
         }
         reconnectAttemptRef.current = 0;
         connect();
+        return;
+      }
+      if (ws.readyState === WebSocket.OPEN) {
+        const sentAt = Date.now();
+        try {
+          ws.send(
+            JSON.stringify({
+              type: "match:sync",
+              lastSeq: seenSeqRef.current,
+              seed: lastSeedRef.current || undefined,
+            })
+          );
+        } catch {
+          try {
+            ws.close();
+          } catch {}
+          return;
+        }
+        if (syncWatchdogRef.current !== null) {
+          window.clearTimeout(syncWatchdogRef.current);
+        }
+        syncWatchdogRef.current = window.setTimeout(() => {
+          syncWatchdogRef.current = null;
+          if (closedManuallyRef.current) return;
+          if (lastMsgAtRef.current >= sentAt) return;
+          // Socket appeared OPEN after background suspend but stopped responding -> force reconnect
+          const cur = wsRef.current;
+          if (cur) {
+            try {
+              cur.close();
+            } catch {}
+          } else {
+            connect();
+          }
+        }, 2500);
       }
     };
+    const tg = window.Telegram?.WebApp;
     document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", handleResume);
+    window.addEventListener("pageshow", handleResume);
     window.addEventListener("online", handleResume);
+    tg?.onEvent?.("activated", handleResume);
 
     const pingId = window.setInterval(() => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -491,8 +592,15 @@ export function OnlineMatchProvider({
     return () => {
       closedManuallyRef.current = true;
       document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", handleResume);
+      window.removeEventListener("pageshow", handleResume);
       window.removeEventListener("online", handleResume);
+      tg?.offEvent?.("activated", handleResume);
       window.clearInterval(pingId);
+      if (syncWatchdogRef.current !== null) {
+        window.clearTimeout(syncWatchdogRef.current);
+        syncWatchdogRef.current = null;
+      }
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
@@ -508,6 +616,16 @@ export function OnlineMatchProvider({
       }
     };
   }, [roomId, gameId, emitPacket]);
+
+  // Flush queued replay/ordered packets right AFTER React commits myIndex/role/status/players/privateState
+  useEffect(() => {
+    if (replayTick === 0) return;
+    if (listenersRef.current.size === 0 || pendingReplayRef.current.length === 0) return;
+    const queued = pendingReplayRef.current.splice(0, pendingReplayRef.current.length);
+    for (const pkt of queued) {
+      emitPacket(pkt);
+    }
+  }, [replayTick, myIndex, role, status, turnIndex, seed, emitPacket]);
 
   const isSpectator = role === "spectator";
 
@@ -646,6 +764,7 @@ export function OnlineMatchProvider({
       chatPrivacy,
       chatMessages,
       chatError,
+      privateState,
       sendChat,
       clearChatError,
       startMatch,
@@ -682,6 +801,7 @@ export function OnlineMatchProvider({
       chatPrivacy,
       chatMessages,
       chatError,
+      privateState,
       sendChat,
       clearChatError,
       startMatch,

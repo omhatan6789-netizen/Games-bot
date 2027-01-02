@@ -121,6 +121,8 @@ export interface TelegramWebApp {
   openTelegramLink?: (url: string) => void;
   openInvoice?: (url: string, callback?: (status: "paid" | "cancelled" | "failed" | "pending") => void) => void;
   switchInlineQuery?: (query: string, chooseChatTypes?: Array<"users" | "bots" | "groups" | "channels">) => void;
+  onEvent?: (eventType: string, eventHandler: () => void) => void;
+  offEvent?: (eventType: string, eventHandler: () => void) => void;
   HapticFeedback?: {
     impactOccurred?: (style: "light" | "medium" | "heavy") => void;
     notificationOccurred?: (type: "error" | "success" | "warning") => void;

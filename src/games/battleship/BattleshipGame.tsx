@@ -732,12 +732,26 @@ export function BattleshipGame({
   }, []);
 
   useEffect(() => {
-    if (storageKey && myFleet.length === FLEET_DEFS.length) {
+    if (
+      storageKey &&
+      (!isOnline || (online.status !== "connecting" && online.status !== "waiting")) &&
+      myFleet.length === FLEET_DEFS.length
+    ) {
       try {
         window.localStorage.setItem(storageKey, JSON.stringify(myFleet));
       } catch {}
     }
-  }, [storageKey, myFleet]);
+  }, [storageKey, isOnline, online.status, myFleet]);
+
+  // Restore exact server-stored fleet when rejoining an active Battleship match
+  useEffect(() => {
+    if (!isOnline || online.isSpectator) return;
+    const serverFleet = online.privateState?.myFleet;
+    if (isValidStoredFleet(serverFleet)) {
+      myFleetRef.current = serverFleet;
+      setMyFleet(serverFleet);
+    }
+  }, [isOnline, online.isSpectator, online.privateState]);
 
   // Dynamically measure available center area so BOTH grids + text ALWAYS fit 100% inside viewport
   useEffect(() => {

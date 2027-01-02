@@ -951,7 +951,7 @@ export function UnoGame({
               applyPlayCard(prev, p.seat, p.cardId, p.chosenColor, seatPlayers[p.seat]?.name)
             );
           }
-          playCardSlap(ensureAudio(), muted);
+          if (!pkt.isReplay) playCardSlap(ensureAudio(), muted);
           setTimeLeft(TURN_SECONDS);
           return;
         }
@@ -960,11 +960,11 @@ export function UnoGame({
           if (!p) return;
           if (p.nextState) {
             setState(p.nextState);
-            if (p.nextState.lastActionText) showQuickBanner(p.nextState.lastActionText);
+            if (!pkt.isReplay && p.nextState.lastActionText) showQuickBanner(p.nextState.lastActionText);
           } else {
             setState((prev) => applyDrawAction(prev, p.seat, p.seedHint));
           }
-          playDrawSound(ensureAudio(), muted);
+          if (!pkt.isReplay) playDrawSound(ensureAudio(), muted);
           setTimeLeft(TURN_SECONDS);
           return;
         }
